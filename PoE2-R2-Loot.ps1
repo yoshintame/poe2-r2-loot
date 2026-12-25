@@ -1022,6 +1022,42 @@ function Select-Machine($Machines, [string[]]$Names, [bool]$Single) {
     }
 }
 
+function Invoke-ReleaseOnly($Machines, [string[]]$Names) {
+    $missing = @()
+    $failed = @()
+    if ($Names) {
+        $targets = @()
+        foreach ($n in @(Split-MachineName $Names)) {
+            $found = @($Machines | Where-Object { $_.Name -eq $n })
+            if ($found.Count -eq 0) { $missing += $n }
+            $targets += $found
+        }
+        $targets = @(Get-UniqueMachine $targets)
+    }
+    else { $targets = @(Select-Machine $Machines $null $false) }
+
+    foreach ($m in $targets) {
+        if (-not $m.Running) { Write-Host "$($m.Name): ВМ не запущена, пропущена." -ForegroundColor Yellow; continue }
+        $port = $null
+        try {
+            $port = New-Object VmLootV1.CimKeyPort($m.Id, [uint32]$KeyCode)
+            $code = $port.Release()
+            if ($code -ne 0) { throw "ReleaseKey вернул код $code" }
+            Write-Host "$($m.Name): клавиша отпущена." -ForegroundColor Green
+        }
+        catch {
+            $failed += $m.Name
+            Write-Host "$($m.Name): $($_.Exception.Message)" -ForegroundColor Red
+        }
+        finally {
+            if ($port) { try { $port.Dispose() } catch { Write-Host "$($m.Name): $($_.Exception.Message)" -ForegroundColor Yellow } }
+        }
+    }
+    if ($missing.Count -gt 0) { Write-Host ('ВМ не найдены: ' + ($missing -join ', ') + '. Список: -ListVM') -ForegroundColor Red }
+    if ($failed.Count -gt 0) { Write-Host ('Не подтверждено отпускание клавиши: ' + ($failed -join ', ') + '.') -ForegroundColor Red }
+    return ($targets.Count -gt 0 -and $missing.Count -eq 0 -and $failed.Count -eq 0)
+}
+
 function Test-KeyboardApi($Machine, $Monitor) {
     Write-Step "Проверка ввода в ВМ '$($Machine.Name)' без активного окна VMConnect"
     Write-Host '  1. В ВМ откройте Блокнот и щёлкните в поле текста.'
@@ -1159,17 +1195,14 @@ try {
     Write-Host 'ВНИМАНИЕ: трансляция ввода на несколько клиентов и автоповтор нажатий могут нарушать' -ForegroundColor Yellow
     Write-Host 'правила Path of Exile 2 и привести к блокировке всех участвующих аккаунтов.' -ForegroundColor Yellow
 
+    if ($ReleaseOnly) {
+        if (-not (Invoke-ReleaseOnly $machines $VMName)) { exit 1 }
+        return
+    }
+
     $selected = @(Select-Machine $machines $VMName ([bool]$Test))
     $names = [string[]]@($selected | ForEach-Object { $_.Name })
     $ids = [string[]]@($selected | ForEach-Object { $_.Id })
-
-    if ($ReleaseOnly) {
-        foreach ($m in $selected) {
-            $port = New-Object VmLootV1.CimKeyPort($m.Id, [uint32]$KeyCode)
-            try { Write-Host ("{0}: ReleaseKey = {1}" -f $m.Name, $port.Release()) } finally { $port.Dispose() }
-        }
-        return
-    }
 
     $monitor = New-Object VmLootV1.InputMonitor
     $monitor.Start()
