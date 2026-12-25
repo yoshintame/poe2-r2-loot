@@ -146,7 +146,7 @@ namespace VmLootApp
                 Ball(g, Color.FromArgb(255, 222, 100), Width - c * 1.6f, c * 0.9f, c * 0.7f);
                 for (int i = 0; i < 3; i++)
                 {
-                    float x = Width * (0.42f + i * 0.15f), y = c * (0.55f + i % 2 * 0.35f);
+                    float x = Width * (0.56f + i * 0.12f), y = c * (0.55f + i % 2 * 0.35f);
                     foreach (float d in new float[] { -0.5f, 0, 0.5f }) { Ball(g, Color.FromArgb(235, 255, 255, 255), x + d * c, y + Math.Abs(d) * c * 0.25f, c * (0.42f - Math.Abs(d) * 0.2f)); }
                 }
                 using (SolidBrush grass = new SolidBrush(Color.FromArgb(150, 214, 130))) { g.FillRectangle(grass, 0, Top0 - c * 0.45f, Width, Height); }
@@ -205,7 +205,7 @@ namespace VmLootApp
 
         private void DrawCard(Graphics g, float c)
         {
-            RectangleF r = new RectangleF(Width / 2f - c * 6.6f, Height / 2f - c * 1.6f, c * 13.2f, c * 4.4f);
+            RectangleF r = new RectangleF(Width / 2f - c * 7.4f, Height / 2f - c * 2.1f, c * 14.8f, c * 5.4f);
             using (GraphicsPath p = Skin.Round(r, c * 0.6f))
             using (SolidBrush paper = new SolidBrush(Color.FromArgb(240, 255, 252, 244)))
             using (Pen edge = new Pen(Color.FromArgb(255, 160, 200), c * 0.12f))
@@ -220,7 +220,7 @@ namespace VmLootApp
             using (StringFormat centre = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
             {
                 g.DrawString(Title, big, pink, new RectangleF(r.X, r.Y + c * 0.2f, r.Width, c * 1.5f), centre);
-                g.DrawString(Hint, small, ink, new RectangleF(r.X + c * 0.4f, r.Y + c * 1.7f, r.Width - c * 0.8f, c * 2.4f), centre);
+                g.DrawString(Hint, small, ink, new RectangleF(r.X + c * 0.4f, r.Y + c * 1.7f, r.Width - c * 0.8f, c * 3.4f), centre);
             }
         }
 
@@ -332,7 +332,7 @@ namespace VmLootApp
             _view.World = new CaterpillarWorld(Environment.TickCount);
             _view.Title = "Привет! Я гусеничка";
             _view.Hint = (toWin ? "Накорми меня: " + Goal + " яблочек, и дверь откроется." : "Накорми меня яблочками!")
-                + "\nСтрелки или WASD. Не задевай забор и хвостик.\nПробел: начать";
+                + "\nСтрелки или WASD. Береги хвостик и забор!\nПробел: начать";
             ShowStatus();
             _timer.Interval = 15;
             _timer.Tick += delegate { OnTick(); };
