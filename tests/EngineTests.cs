@@ -682,6 +682,29 @@ public static class Tests
         Check(library.Contains("hid"), "R2 does not look for Sony pads: " + library);
     }
 
+    private sealed class StubPad : PadSource
+    {
+        public int Value;
+        public StubPad(int value) { Value = value; }
+        public override int Read() { return Value; }
+    }
+
+    public static void Button_AnyPadPicksTheOneThatIsPressed()
+    {
+        StubPad absent = new StubPad(-1), stuck = new StubPad(255), idle = new StubPad(0), real = new StubPad(0);
+        AnyPad any = new AnyPad(new PadSource[] { absent, stuck, idle, real });
+        Check(any.Read() == 0 && any.Found == null, "a source stuck down from the start counts as pressed");
+        real.Value = 255;
+        Check(any.Read() == 255 && any.Found == real, "the pressed pad is not picked");
+        real.Value = 0;
+        Check(any.Read() == 0, "release is not seen");
+        real.Value = -1;
+        Check(any.Read() == -1 && any.Found == null, "a lost pad is kept");
+        idle.Value = 255;
+        Check(any.Read() == 255 && any.Found == idle, "another pad is not picked after the loss");
+        Check(new AnyPad(new PadSource[] { absent }).Read() == -1, "no pads");
+    }
+
     public static int Main(string[] args)
     {
         int passed = 0, failed = 0;

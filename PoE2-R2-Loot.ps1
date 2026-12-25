@@ -21,6 +21,8 @@
     R2 читается также напрямую с DualShock 4 и DualSense.
 .PARAMETER Test
     Проверка на одной ВМ: 5 нажатий через API, затем работа от кнопки геймпада только с этой ВМ.
+.PARAMETER PadTest
+    Проверка геймпада: 30 секунд показывает, что видит скрипт и какое окно активно. ВМ не нужны, нажатий нет.
 .PARAMETER ListVM
     Показать ВМ и выйти.
 .PARAMETER ReleaseOnly
@@ -41,6 +43,7 @@ param(
     [ValidateSet('DPadUp', 'DPadDown', 'DPadLeft', 'DPadRight', 'A', 'B', 'X', 'Y', 'LB', 'RB', 'LS', 'RS', 'Back', 'Start', 'R2')]
     [string]$Button = 'DPadUp',
     [switch]$Test,
+    [switch]$PadTest,
     [switch]$ListVM,
     [switch]$ReleaseOnly,
     [switch]$CutHoldOnRelease,
@@ -605,6 +608,7 @@ namespace VmLootV1
         public bool IsPhysicalSony { get; protected set; }
         public bool IsFallback { get; protected set; }
         public abstract int Read(); // 0..255, -1 = нет связи
+        public virtual string Raw() { return null; }
         public virtual void Dispose() { }
     }
 
@@ -647,6 +651,13 @@ namespace VmLootV1
             if (XInputGetState(_index, out s) == 0) { _retryAt = 0; return Decode(_button, s.Buttons, s.RightTrigger); }
             _retryAt = Clock.Now + Clock.FromMs(500);
             return -1;
+        }
+
+        public override string Raw()
+        {
+            State s;
+            if (XInputGetState(_index, out s) != 0) { return null; }
+            return "кнопки 0x" + s.Buttons.ToString("X4") + ", RT " + s.RightTrigger;
         }
     }
 
@@ -697,12 +708,60 @@ namespace VmLootV1
         public override int Read()
         {
             if (_retryAt != 0 && Clock.Now < _retryAt) { return -1; }
-            JoyInfo info = new JoyInfo();
-            info.Size = (uint)Marshal.SizeOf(typeof(JoyInfo));
-            info.Flags = 0xFF;
-            if (joyGetPosEx(_id, ref info) == 0) { _retryAt = 0; return Decode(_button, info.Pov); }
+            JoyInfo info;
+            if (TryGet(out info)) { _retryAt = 0; return Decode(_button, info.Pov); }
             _retryAt = Clock.Now + Clock.FromMs(500);
             return -1;
+        }
+
+        public override string Raw()
+        {
+            JoyInfo info;
+            return TryGet(out info) ? "крестовина " + info.Pov + ", кнопки 0x" + info.Buttons.ToString("X") : null;
+        }
+
+        private bool TryGet(out JoyInfo info)
+        {
+            info = new JoyInfo();
+            info.Size = (uint)Marshal.SizeOf(typeof(JoyInfo));
+            info.Flags = 0xFF;
+            return joyGetPosEx(_id, ref info) == 0;
+        }
+    }
+
+    public sealed class AnyPad : PadSource
+    {
+        private readonly PadSource[] _pads;
+        private readonly bool[] _idle;
+        private volatile PadSource _found;
+
+        public PadSource Found { get { return _found; } }
+
+        public AnyPad(PadSource[] pads)
+        {
+            _pads = pads;
+            _idle = new bool[pads.Length];
+            Name = "любой геймпад";
+        }
+
+        public override int Read()
+        {
+            PadSource found = _found;
+            if (found != null)
+            {
+                int value = found.Read();
+                if (value < 0) { _found = null; }
+                return value;
+            }
+            int best = -1;
+            for (int i = 0; i < _pads.Length; i++)
+            {
+                int v = _pads[i].Read();
+                if (v >= 128 && _idle[i]) { _found = _pads[i]; return v; }
+                if (v >= 0 && v < 128) { _idle[i] = true; }
+                if (v >= 0) { best = 0; }
+            }
+            return best;
         }
     }
 
@@ -1310,6 +1369,40 @@ function Invoke-Calibration($Pads, $Monitor, [string]$Button) {
     return [pscustomobject]@{ Pad = $Pads[$pick]; On = $on; Off = $off }
 }
 
+function Invoke-PadTest {
+    Write-Step 'Проверка геймпада'
+    $devices = @(Get-PnpDevice -PresentOnly -ErrorAction SilentlyContinue |
+        Where-Object { $_.InstanceId -match 'IG_|VID_(04B4|37D7|045E|054C|28DE)' -or $_.FriendlyName -match 'xbox|gamepad|controller for|game controller|flydigi|vader|vigem|игров' })
+    foreach ($d in $devices) { Write-Host "  Устройство: $($d.FriendlyName) [$($d.InstanceId)]" }
+    $apps = @(Get-Process | Where-Object { $_.ProcessName -match '^steam$|rewasd|ds4windows|flydigi|spacestation|followapp|hidhide|joytokey|x360ce' } |
+        Select-Object -ExpandProperty ProcessName -Unique)
+    Write-Host ('  Программы для геймпада: ' + $(if ($apps.Count) { $apps -join ', ' } else { 'не найдены' }))
+
+    $sources = [VmLootV1.Pads]::FindAll('DPadUp')
+    $last = @{}
+    foreach ($s in $sources) {
+        $last[$s.Name] = $s.Raw()
+        if ($null -ne $last[$s.Name]) { Write-Host "  Вижу: $($s.Name): $($last[$s.Name])" -ForegroundColor Green }
+    }
+    Write-Host '  1. Прямо сейчас несколько раз нажмите стрелку вверх на геймпаде.' -ForegroundColor Yellow
+    Write-Host '  2. Щёлкните мышью в окно игры и нажмите стрелку вверх ещё несколько раз. Всего 30 секунд.' -ForegroundColor Yellow
+    $lines = 0
+    $sw = [Diagnostics.Stopwatch]::StartNew()
+    while ($sw.Elapsed.TotalSeconds -lt 30 -and $lines -lt 60) {
+        foreach ($s in $sources) {
+            if ($null -eq $last[$s.Name]) { continue }
+            $raw = $s.Raw()
+            if ($raw -ne $last[$s.Name]) {
+                $last[$s.Name] = "$raw"
+                $lines++
+                Write-Host ('  {0,5:N1} с, окно {1}: {2}: {3}' -f $sw.Elapsed.TotalSeconds, [VmLootV1.Native]::ForegroundProcess(), $s.Name, $raw)
+            }
+        }
+        Start-Sleep -Milliseconds 5
+    }
+    Write-Host "  Готово. Изменений: $lines." -ForegroundColor Green
+}
+
 # ------------------------------------------------------------------ запуск
 
 $engine = $null
@@ -1328,6 +1421,8 @@ try {
         $cimAssembly = [Microsoft.Management.Infrastructure.CimSession].Assembly.Location
         Add-Type -TypeDefinition $source -Language CSharp -ReferencedAssemblies $cimAssembly
     }
+
+    if ($PadTest) { Invoke-PadTest; return }
 
     $machines = @(Get-HyperVMachine)
     if ($machines.Count -eq 0) { throw 'ВМ Hyper-V не найдены.' }
@@ -1355,7 +1450,15 @@ try {
     if ($Test) { Test-KeyboardApi $selected[0] $monitor }
 
     $pads = [VmLootV1.Pads]::FindAll($Button)
-    $calibration = Invoke-Calibration $pads $monitor $Button
+    $anyPad = $null
+    if ($Button -eq 'R2') { $calibration = Invoke-Calibration $pads $monitor $Button }
+    else {
+        $visible = @($pads | Where-Object { $_.Read() -ge 0 } | ForEach-Object { $_.Name })
+        if ($visible.Count) { Write-Host ('  Геймпады: ' + ($visible -join '; ')) }
+        else { Write-Host '  Геймпад пока не виден. Подключите его или запустите проверку: -PadTest' -ForegroundColor Yellow }
+        $anyPad = [VmLootV1.AnyPad]::new($pads)
+        $calibration = [pscustomobject]@{ Pad = $anyPad; On = 128; Off = 127 }
+    }
     $buttonText = Get-ButtonText $Button
 
     $settings = New-Object VmLootV1.Settings
@@ -1372,6 +1475,7 @@ try {
 
     Write-Step ('Готово. ВМ: ' + ($names -join ', '))
     Write-Host "  Удерживайте $($buttonText.Object): идут нажатия. Отпустите: новые нажатия прекращаются."
+    if ($anyPad) { Write-Host '  Сначала щёлкните в окно игры или ВМ: пока активен терминал, геймпад может не читаться.' -ForegroundColor Yellow }
     Write-Host '  Ctrl+Shift+F11: аварийная остановка. Ctrl+C: обычный выход.'
     if (-not $monitor.HotkeyRegistered) {
         Write-Host '  Ctrl+Shift+F11 занята другой программой, поэтому отслеживается прямым опросом. Проверьте её до игры.' -ForegroundColor Yellow
@@ -1386,6 +1490,10 @@ try {
             $lost = $monitor.PadLost
             if ($lost) { Write-Host '  Нет связи с геймпадом, нажатия остановлены.' -ForegroundColor Yellow }
             else { Write-Host '  Геймпад снова на связи.' -ForegroundColor Green }
+        }
+        if ($anyPad -and $anyPad.Found) {
+            Write-Host "  Кнопка сработала: $($anyPad.Found.Name)" -ForegroundColor Green
+            $anyPad = $null
         }
         if ($engine.Active) { $state = "$($buttonText.Title): ЛУТ" } else { $state = "$($buttonText.Title): ожидание" }
         $counts = @($engine.Workers | ForEach-Object { '{0}={1}' -f $_.Name, $_.Presses }) -join '  '

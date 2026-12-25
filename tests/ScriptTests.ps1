@@ -343,7 +343,7 @@ Test-Case '-Button: an invalid value is rejected' {
     foreach ($bad in 'L2', 'Up', '', '1') { Assert-Throws { & $copy -ListVM -Button $bad } "'Button'" }
 }
 
-$main = $patched.Replace('New-Object VmLootV1.InputMonitor', 'New-FakeMonitor').Replace('[VmLootV1.Pads]::FindAll($Button)', 'Get-FakePad $Button')
+$main = $patched.Replace('New-Object VmLootV1.InputMonitor', 'New-FakeMonitor').Replace('[VmLootV1.Pads]::FindAll($Button)', 'Get-FakePad $Button').Replace('[VmLootV1.AnyPad]::new($pads)', '(Get-FakeAny $pads)')
 $main = $main.Replace('$Host.UI.RawUI.WindowTitle = "', '$global:title = "')
 $mainCopy = Join-Path ([IO.Path]::GetDirectoryName($Assembly)) 'main.ps1'
 [IO.File]::WriteAllText($mainCopy, $main, (New-Object Text.UTF8Encoding($true)))
@@ -354,6 +354,7 @@ function Get-FakePad([VmLootV1.PadButton]$Button) {
     $p | Add-Member ScriptMethod Dispose { }
     return , @($p)
 }
+function Get-FakeAny($Pads) { $global:anyPads = @($Pads).Count; [pscustomobject]@{ Found = $Pads[0] } }
 function New-FakeMonitor {
     $m = [pscustomobject]@{ Emergency = $false; HotkeyRegistered = $true; Engine = $null }
     $m | Add-Member ScriptMethod Start { }
@@ -370,7 +371,7 @@ Test-Case '-Button: a full start uses DPadUp by default and R2 on request' {
         @{ Args = @{ Button = 'R2' }; Button = 'R2'; Object = 'R2'; Title = 'R2: ожидание | vm1=0' }
     )
     foreach ($c in $cases) {
-        Set-Answers ''
+        if ($c.Button -eq 'R2') { Set-Answers '' } else { Set-Answers }
         $global:output.Clear(); $global:asked = $null; $global:title = $null; $global:LASTEXITCODE = 0
         $arguments = $c.Args
         & $mainCopy -VMName 'vm1' @arguments | Out-Null
@@ -378,8 +379,28 @@ Test-Case '-Button: a full start uses DPadUp by default and R2 on request' {
         Assert-True ("$global:asked" -eq $c.Button) "asked for $global:asked"
         Assert-True ((Get-Output).Contains("  Удерживайте $($c.Object): идут нажатия.")) "ready message: $(Get-Output)"
         Assert-True ($global:title -ceq $c.Title) "title '$global:title'"
-        if ($c.Button -ne 'R2') { Assert-True ((Get-Output) -notmatch 'R2') 'R2 wording is left' }
+        if ($c.Button -ne 'R2') {
+            Assert-True ((Get-Output) -notmatch 'R2|Калибровка') 'R2 wording or calibration is left'
+            Assert-True ((Get-Output).Contains('Кнопка сработала: pad')) "no source line: $(Get-Output)"
+        }
     }
+}
+Test-Case '-PadTest: prints changes and needs no VM' {
+    function Get-PnpDevice { [CmdletBinding()] param([switch]$PresentOnly) [pscustomobject]@{ FriendlyName = 'Xbox pad'; InstanceId = 'HID\VID_045E&IG_00' } }
+    $source = ($functions | Where-Object { $_.Name -eq 'Invoke-PadTest' }).Extent.Text
+    $source = $source.Replace('[VmLootV1.Native]::ForegroundProcess()', "'game'").Replace("[VmLootV1.Pads]::FindAll('DPadUp')", '$fakes').Replace('-lt 30 -and', '-lt 1 -and')
+    . ([scriptblock]::Create($source))
+    $global:padClock = [Diagnostics.Stopwatch]::StartNew()
+    $live = [pscustomobject]@{ Name = 'live' }
+    $live | Add-Member ScriptMethod Raw { if ($global:padClock.ElapsedMilliseconds -gt 500) { 'кнопки 0x0001' } else { 'кнопки 0x0000' } }
+    $absent = [pscustomobject]@{ Name = 'absent' }
+    $absent | Add-Member ScriptMethod Raw { $null }
+    $fakes = @($live, $absent)
+    $global:output.Clear()
+    Invoke-PadTest
+    Assert-True ((Get-Output) -match 'окно game: live: кнопки 0x0001') (Get-Output)
+    Assert-True ((Get-Output) -match 'Изменений: 1\.') (Get-Output)
+    Assert-True ((Get-Output) -notmatch 'absent') 'absent source is listed'
 }
 
 Write-Host "script: $script:passed passed, $script:failed failed"
