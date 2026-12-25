@@ -237,7 +237,7 @@ namespace VmLootApp
         private readonly AppConfig _config;
         private readonly ListView _list = new ListView();
         private readonly Button _refresh = new SkinButton(), _check = new SkinButton(), _release = new SkinButton();
-        private readonly Button _bindPad = new SkinButton(), _bindKey = new SkinButton(), _changeKey = new SkinButton();
+        private readonly Button _bindPad = new SkinButton(), _bindKey = new SkinButton(), _changeKey = new SkinButton(), _share = new SkinButton();
         private readonly Button _start = new MarkButton(Color.FromArgb(84, 174, 92)), _stop = new MarkButton(Color.FromArgb(218, 56, 48));
         private readonly SkinHeader _header = new SkinHeader();
         private readonly Label _padName = new Label(), _keyName = new Label(), _status = new Label(), _padState = new Label();
@@ -301,14 +301,18 @@ namespace VmLootApp
             _log.Dock = DockStyle.Fill;
             AddRow(root, _log, new RowStyle(SizeType.Percent, 22));
             Setup(_changeKey, "Сменить рисунок", delegate { if (LockForm.Change(this, SketchKey.DefaultPath)) { Say("Секретный рисунок изменён."); } });
+            Setup(_share, "Команда для друга", delegate { Share(); });
+            _changeKey.Visible = _share.Visible = SketchKey.Embedded() == null;
             _editable.Add(_changeKey);
+            _editable.Add(_share);
             FlowLayoutPanel bottom = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false };
             Label warning = new Label
             {
                 AutoSize = true, Anchor = AnchorStyles.Left, ForeColor = Skin.Soft, Margin = new Padding(8, 10, 0, 0),
-                Text = "Нарушает правила PoE 2, возможен бан аккаунтов."
+                Text = "Нарушает правила PoE 2, возможен бан."
             };
             bottom.Controls.Add(_changeKey);
+            bottom.Controls.Add(_share);
             bottom.Controls.Add(warning);
             AddRow(root, bottom, new RowStyle(SizeType.Absolute, 44));
             Skin.Apply(this);
@@ -601,6 +605,13 @@ namespace VmLootApp
             else if (!_cancelBind) { Say("Геймпад не ответил. Проверьте подключение и режим XInput."); }
             SetMode(Mode.Idle, "Остановлено", Skin.Soft);
             FinishClosing();
+        }
+
+        private void Share()
+        {
+            try { Clipboard.SetText(SketchKey.InstallCommand(SketchKey.DefaultPath)); }
+            catch (Exception ex) { Say("Не удалось скопировать команду: " + ex.Message); return; }
+            Say("Команда скопирована, в ней ваш секретный рисунок. Отправляйте только лично.");
         }
 
         private void BindKey()

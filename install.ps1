@@ -28,6 +28,15 @@ $utf8 = New-Object Text.UTF8Encoding($true)
 [IO.File]::WriteAllText((Join-Path $src 'Engine.cs'), $match.Groups[1].Value, $utf8)
 [IO.File]::WriteAllText((Join-Path $src 'Version.cs'), "[assembly: System.Reflection.AssemblyInformationalVersion(`"$short`")]", $utf8)
 
+$shared = Join-Path $dir 'shared.key'
+if ($env:LOOT_KEY) {
+    if ($env:LOOT_KEY -notmatch '^[A-Za-z0-9+/]+=*$') { throw 'Команда скопирована не полностью. Попросите прислать её ещё раз.' }
+    [IO.File]::WriteAllText($shared, $env:LOOT_KEY)
+    $env:LOOT_KEY = $null
+}
+$extra = @()
+if (Test-Path $shared) { $extra += "/resource:$shared,shared.key" }
+
 $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 if (-not (Test-Path $csc)) { throw 'Не найден .NET Framework 4.' }
 $cim = Get-ChildItem (Join-Path $env:WINDIR 'Microsoft.NET\assembly\GAC_MSIL\Microsoft.Management.Infrastructure') -Recurse -Filter 'Microsoft.Management.Infrastructure.dll' | Select-Object -First 1
@@ -35,7 +44,7 @@ if (-not $cim) { throw 'Не найдена библиотека Microsoft.Manag
 
 Write-Host 'Собираю...'
 $new = Join-Path $dir 'new.exe'
-$out = & $csc /nologo /target:winexe /platform:x64 /optimize+ /codepage:65001 "/out:$new" "/win32manifest:$(Join-Path $src 'app.manifest')" `
+$out = & $csc /nologo /target:winexe /platform:x64 /optimize+ /codepage:65001 $extra "/out:$new" "/win32manifest:$(Join-Path $src 'app.manifest')" `
     /r:System.dll /r:System.Core.dll /r:System.Xml.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.Security.dll "/resource:$(Join-Path $src 'scream.png'),scream.png" "/r:$($cim.FullName)" `
     (Join-Path $src 'Engine.cs') (Join-Path $src 'App.cs') (Join-Path $src 'Lock.cs') (Join-Path $src 'Skin.cs') (Join-Path $src 'Version.cs')
 if ($LASTEXITCODE -ne 0) { $out | Write-Host; throw 'Сборка не удалась. Пришлите текст выше.' }
