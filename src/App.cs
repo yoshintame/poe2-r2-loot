@@ -24,6 +24,7 @@ namespace VmLootApp
         public int GapMin = 40, GapMax = 80;
         public bool Music = true;
         public int GameBest;
+        public double Charge = Power.Full;
 
         public static string DefaultPath
         {
@@ -42,6 +43,7 @@ namespace VmLootApp
                 {
                     AppConfig c = (AppConfig)new XmlSerializer(typeof(AppConfig)).Deserialize(f);
                     if (c.KeyCode < 1 || c.KeyCode > 254) { c.KeyCode = 0x39; }
+                    c.Charge = Power.Clamp(c.Charge);
                     return c;
                 }
             }
@@ -242,6 +244,8 @@ namespace VmLootApp
         private readonly Button _bindPad = new SkinButton(), _bindKey = new SkinButton(), _changeKey = new SkinButton(), _share = new SkinButton(), _music = new SkinButton();
         private readonly Button _start = new MarkButton(Color.FromArgb(84, 174, 92)), _stop = new MarkButton(Color.FromArgb(218, 56, 48));
         private readonly SkinHeader _header = new SkinHeader();
+        private readonly BatteryView _battery = new BatteryView();
+        private readonly Stopwatch _tick = Stopwatch.StartNew();
         private readonly Label _padName = new Label(), _keyName = new Label(), _status = new Label(), _padState = new Label();
         private readonly TextBox _log = new TextBox();
         private readonly NumericUpDown[] _numbers = new NumericUpDown[6];
@@ -498,6 +502,10 @@ namespace VmLootApp
             FlowLayoutPanel panel = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = false, Padding = new Padding(0, 2, 0, 2) };
             panel.Controls.Add(_start);
             panel.Controls.Add(_stop);
+            _battery.Value = _config.Charge;
+            _battery.Margin = new Padding(8, 3, 3, 3);
+            _battery.Click += delegate { OpenPlant(); };
+            panel.Controls.Add(_battery);
             panel.Controls.Add(texts);
             return panel;
         }
@@ -631,6 +639,25 @@ namespace VmLootApp
             if (_config.Music) { PlayMusic(); } else { Music.Stop(); }
         }
 
+        private void Spend(double seconds)
+        {
+            double before = _config.Charge;
+            _config.Charge = _battery.Value = Power.Drain(before, seconds);
+            if (before > 20 && _config.Charge <= 20) { Say("Осталось 20% заряда."); }
+        }
+
+        private void OpenPlant()
+        {
+            if (_mode != Mode.Idle) { return; }
+            using (PlantForm plant = new PlantForm(_config.Charge))
+            {
+                plant.ShowDialog(this);
+                _config.Charge = _battery.Value = plant.Value;
+            }
+            if (_config.Charge > 0) { SetStatus("Остановлено", Skin.Soft); }
+            SaveConfig();
+        }
+
         private void PlayGame()
         {
             if (_mode != Mode.Idle) { return; }
@@ -731,6 +758,7 @@ namespace VmLootApp
         private async void StartRun()
         {
             if (_mode != Mode.Idle) { return; }
+            if (_config.Charge <= 0) { Say("Нет электричества. Зарядите батарейку."); OpenPlant(); return; }
             SaveConfig();
             string invalid = _config.Validate();
             if (invalid != null) { Say(invalid); return; }
@@ -783,6 +811,7 @@ namespace VmLootApp
             InputMonitor monitor = _monitor;
             string[] stuck = await Task.Run(delegate { string[] s = engine.Stop(); monitor.Quit(); return s; });
             UpdateRun();
+            SaveConfig();
             foreach (PadSource s in _sources) { s.Dispose(); }
             _engine = null;
             _monitor = null;
@@ -798,8 +827,12 @@ namespace VmLootApp
 
         private void OnTick()
         {
+            double passed = Math.Min(1, _tick.Elapsed.TotalSeconds);
+            _tick.Restart();
             if (_mode != Mode.Running) { return; }
             UpdateRun();
+            if (_engine.Active) { Spend(passed); }
+            if (_config.Charge <= 0) { StopRun("Кончилось электричество"); return; }
             if (_monitor.Emergency) { StopRun("Аварийная остановка"); return; }
             if (_engine.AllFailed) { StopRun("Все ВМ отключены из-за ошибок"); return; }
             string pad = _monitor.PadLost ? "Геймпад не найден"
