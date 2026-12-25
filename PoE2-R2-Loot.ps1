@@ -250,7 +250,8 @@ namespace VmLootV1
             _stopOrIdle = new WaitHandle[] { engine.StopEvent, engine.IdleEvent };
             _stopOnly = new WaitHandle[] { engine.StopEvent };
             _port = factory();
-            _rescue = factory();
+            try { _rescue = factory(); }
+            catch { _port.Dispose(); throw; }
             _thread = new Thread(Run);
             _thread.IsBackground = true;
             _thread.Name = "VM " + name;
@@ -427,7 +428,12 @@ namespace VmLootV1
             for (int i = 0; i < names.Length; i++)
             {
                 int index = i;
-                _workers.Add(new VmWorker(this, names[i], delegate { return factory(index); }));
+                try { _workers.Add(new VmWorker(this, names[i], delegate { return factory(index); })); }
+                catch
+                {
+                    foreach (VmWorker w in _workers) { w.DisposePorts(); }
+                    throw;
+                }
             }
         }
 
