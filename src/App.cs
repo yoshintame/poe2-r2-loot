@@ -22,6 +22,7 @@ namespace VmLootApp
         public int HoldMin = 100, HoldMax = 200;
         public int StaggerMin = 25, StaggerMax = 40;
         public int GapMin = 40, GapMax = 80;
+        public bool Music = true;
 
         public static string DefaultPath
         {
@@ -237,7 +238,7 @@ namespace VmLootApp
         private readonly AppConfig _config;
         private readonly ListView _list = new ListView();
         private readonly Button _refresh = new SkinButton(), _check = new SkinButton(), _release = new SkinButton();
-        private readonly Button _bindPad = new SkinButton(), _bindKey = new SkinButton(), _changeKey = new SkinButton(), _share = new SkinButton();
+        private readonly Button _bindPad = new SkinButton(), _bindKey = new SkinButton(), _changeKey = new SkinButton(), _share = new SkinButton(), _music = new SkinButton();
         private readonly Button _start = new MarkButton(Color.FromArgb(84, 174, 92)), _stop = new MarkButton(Color.FromArgb(218, 56, 48));
         private readonly SkinHeader _header = new SkinHeader();
         private readonly Label _padName = new Label(), _keyName = new Label(), _status = new Label(), _padState = new Label();
@@ -267,7 +268,8 @@ namespace VmLootApp
             _timer.Interval = 100;
             _timer.Tick += delegate { OnTick(); };
             _timer.Start();
-            Shown += delegate { RefreshMachines(); };
+            Shown += delegate { if (_config.Music) { PlayMusic(); } RefreshMachines(); };
+            FormClosed += delegate { Music.Stop(); };
             FormClosing += OnClosing;
         }
 
@@ -305,14 +307,17 @@ namespace VmLootApp
             _changeKey.Visible = _share.Visible = SketchKey.Embedded() == null;
             _editable.Add(_changeKey);
             _editable.Add(_share);
+            Setup(_music, "", delegate { ToggleMusic(); });
+            ShowMusic();
             FlowLayoutPanel bottom = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false };
             Label warning = new Label
             {
                 AutoSize = true, Anchor = AnchorStyles.Left, ForeColor = Skin.Soft, Margin = new Padding(8, 10, 0, 0),
-                Text = "Нарушает правила PoE 2, возможен бан."
+                Text = "Риск бана в PoE 2."
             };
             bottom.Controls.Add(_changeKey);
             bottom.Controls.Add(_share);
+            bottom.Controls.Add(_music);
             bottom.Controls.Add(warning);
             AddRow(root, bottom, new RowStyle(SizeType.Absolute, 44));
             Skin.Apply(this);
@@ -607,8 +612,25 @@ namespace VmLootApp
             FinishClosing();
         }
 
+        private void ShowMusic() { _music.Text = _config.Music ? "Музыка: вкл" : "Музыка: выкл"; }
+
+        private void PlayMusic()
+        {
+            string problem = Music.Play(Music.DefaultPath);
+            Say(problem == null ? Music.Credit : "Музыка не включилась: " + problem);
+        }
+
+        private void ToggleMusic()
+        {
+            _config.Music = !_config.Music;
+            ShowMusic();
+            SaveConfig();
+            if (_config.Music) { PlayMusic(); } else { Music.Stop(); }
+        }
+
         private void Share()
         {
+            if (!File.Exists(SketchKey.DefaultPath) && !LockForm.Change(this, SketchKey.DefaultPath)) { return; }
             try { Clipboard.SetText(SketchKey.InstallCommand(SketchKey.DefaultPath)); }
             catch (Exception ex) { Say("Не удалось скопировать команду: " + ex.Message); return; }
             Say("Команда скопирована, в ней ваш секретный рисунок. Отправляйте только лично.");
@@ -825,7 +847,7 @@ namespace VmLootApp
                 if (!first) { MessageBox.Show("Программа уже запущена.", "PoE2 VM Loot"); return; }
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
-                if (!LockForm.Unlock(SketchKey.DefaultPath)) { return; }
+                if (!LockForm.Unlock()) { return; }
                 MainForm form = new MainForm(AppConfig.DefaultPath);
                 Application.ThreadException += delegate(object sender, ThreadExceptionEventArgs e)
                 {

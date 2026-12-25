@@ -297,7 +297,7 @@ namespace VmLootApp
         {
             _restart.Visible = _first != null;
             _text.Text = note ?? (_samples != null ? "Нарисуйте секретный рисунок и нажмите «Готово»."
-                : _first == null ? "Придумайте секретный рисунок. Он понадобится при каждом запуске. Место и размер не важны, важна форма."
+                : _first == null ? "Придумайте рисунок для друзей. Программа будет спрашивать его у них при каждом запуске. Важна только форма."
                 : "Теперь повторите тот же рисунок, чтобы проверить, что он получается.");
         }
 
@@ -338,19 +338,11 @@ namespace VmLootApp
             Close();
         }
 
-        public static bool Unlock(string keyPath)
+        public static bool Unlock()
         {
             List<Sketch> samples = SketchKey.Embedded();
-            if (samples == null && File.Exists(keyPath))
-            {
-                try { samples = SketchKey.Load(keyPath); }
-                catch (Exception ex)
-                {
-                    MessageBox.Show("Не удалось прочитать секретный рисунок: " + ex.Message, "PoE2 VM Loot");
-                    return false;
-                }
-            }
-            using (LockForm f = new LockForm(keyPath, samples)) { return f.ShowDialog() == DialogResult.OK; }
+            if (samples == null) { return true; }
+            using (LockForm f = new LockForm(null, samples)) { return f.ShowDialog() == DialogResult.OK; }
         }
 
         public static bool Change(IWin32Window owner, string keyPath)

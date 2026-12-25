@@ -46,4 +46,7 @@ foreach ($scale in 1, 1.5) {
 }
 if (-not (Test-Path "$temp\settings.xml")) { throw 'Settings were not saved.' }
 Remove-Item $temp -Recurse
+$music = [VmLootApp.Music]::Play((Join-Path (Split-Path $Exe) 'music.mp3'))
+Write-Host "Music: $(if ($music) { $music } else { 'playing' })"
+[VmLootApp.Music]::Stop()
 Write-Host 'app: all checks passed'
