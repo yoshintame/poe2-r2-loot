@@ -187,12 +187,12 @@ namespace VmLootApp
         }
     }
 
-    public sealed class LockForm : Form
+    public sealed class LockForm : SkinForm
     {
         private readonly string _keyPath;
         private readonly SketchCanvas _canvas = new SketchCanvas();
         private readonly Label _text = new Label();
-        private readonly Button _clear = new Button(), _restart = new Button(), _done = new Button();
+        private readonly Button _clear = new SkinButton(), _restart = new SkinButton(), _done = new SkinButton();
         private readonly List<Sketch> _samples;
         private readonly Task<Scream> _scream;
         private Sketch _first;
@@ -206,6 +206,8 @@ namespace VmLootApp
 
             Text = "PoE2 VM Loot";
             Font = new Font("Segoe UI", 9.75f);
+            AutoScaleDimensions = new SizeF(96, 96);
+            AutoScaleMode = AutoScaleMode.Dpi;
             StartPosition = FormStartPosition.CenterScreen;
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
@@ -222,6 +224,7 @@ namespace VmLootApp
             _restart.Click += delegate { _first = null; _canvas.Clear(); ShowStep(null); };
             _done.Click += delegate { Done(); };
             Controls.AddRange(new Control[] { _text, _canvas, _clear, _restart, _done });
+            Skin.Apply(this);
             AcceptButton = _done;
             ShowStep(null);
         }
