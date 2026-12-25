@@ -980,17 +980,28 @@ function Get-HyperVMachine {
         }
 }
 
+function Split-MachineName([string[]]$Names) {
+    # powershell.exe -File передаёт "VM1,VM2" одной строкой
+    $Names | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ } | Select-Object -Unique
+}
+
+function Get-UniqueMachine($Machines) {
+    $seen = @{}
+    foreach ($m in $Machines) {
+        if (-not $seen.ContainsKey($m.Id)) { $seen[$m.Id] = $true; $m }
+    }
+}
+
 function Select-Machine($Machines, [string[]]$Names, [bool]$Single) {
     if ($Names) {
-        # powershell.exe -File передаёт "VM1,VM2" одной строкой
-        $wanted = @($Names | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ } | Select-Object -Unique)
-        $picked = @(foreach ($n in $wanted) {
+        $picked = @(foreach ($n in @(Split-MachineName $Names)) {
             $m = @($Machines | Where-Object { $_.Name -eq $n })
             if ($m.Count -eq 0) { throw "ВМ '$n' не найдена. Список: -ListVM" }
             if ($m.Count -gt 1) { throw "Имя '$n' носят несколько ВМ. Выберите из списка без -VMName." }
             if (-not $m[0].Running) { throw "ВМ '$n' не запущена." }
             $m[0]
         })
+        $picked = @(Get-UniqueMachine $picked)
         if ($Single -and $picked.Count -ne 1) { throw 'Для -Test укажите ровно одну ВМ.' }
         return $picked
     }
@@ -1001,10 +1012,11 @@ function Select-Machine($Machines, [string[]]$Names, [bool]$Single) {
     for ($i = 0; $i -lt $running.Count; $i++) { Write-Host ('  {0}. {1}' -f ($i + 1), $running[$i].Name) }
     if ($Single) { $prompt = 'Номер одной ВМ для теста' } else { $prompt = 'Номера через запятую (например 1,2,3)' }
     while ($true) {
-        $numbers = @((Read-Host $prompt) -split '[,\s]+' | Where-Object { $_ } | Select-Object -Unique)
+        $numbers = @((Read-Host $prompt) -split '[,\s]+' | Where-Object { $_ })
         $bad = @($numbers | Where-Object { $_ -notmatch '^\d{1,3}$' -or [int]$_ -lt 1 -or [int]$_ -gt $running.Count })
-        if ($numbers.Count -gt 0 -and $bad.Count -eq 0 -and (-not $Single -or $numbers.Count -eq 1)) {
-            return @($numbers | ForEach-Object { $running[[int]$_ - 1] })
+        if ($numbers.Count -gt 0 -and $bad.Count -eq 0) {
+            $picked = @(Get-UniqueMachine @($numbers | ForEach-Object { $running[[int]$_ - 1] }))
+            if (-not $Single -or $picked.Count -eq 1) { return $picked }
         }
         Write-Host 'Не понял ввод, попробуйте ещё раз.' -ForegroundColor Yellow
     }
