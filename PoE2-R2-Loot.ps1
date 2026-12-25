@@ -133,8 +133,11 @@ namespace VmLootV1
         {
             using (CimMethodResult r = _session.InvokeMethod(Ns, _keyboard, "IsKeyPressed", _args, _options))
             {
+                uint rc = Convert.ToUInt32(r.ReturnValue.Value);
+                if (rc != 0) { throw new InvalidOperationException("IsKeyPressed вернул код " + rc); }
                 CimMethodParameter p = r.OutParameters["keyState"];
-                return p != null && p.Value != null && Convert.ToBoolean(p.Value);
+                if (p == null || p.Value == null) { throw new InvalidOperationException("IsKeyPressed не вернул keyState, состояние клавиши неизвестно"); }
+                return Convert.ToBoolean(p.Value);
             }
         }
 
