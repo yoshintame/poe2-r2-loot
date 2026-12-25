@@ -164,44 +164,30 @@ namespace VmLootV1
         public static double ToMs(long ticks) { return ticks * 1000.0 / Stopwatch.Frequency; }
     }
 
-    // Раздаёт моменты отправки, чтобы старты на разных ВМ отстояли на 25-40 мс.
+    // Разрешает старт в момент отправки, чтобы старты на разных ВМ отстояли на 25-40 мс.
     // Блокировка держится только на время расчёта, поэтому медленная ВМ не тормозит остальные.
     internal sealed class StaggerGate
     {
-        private readonly object _sync = new object();
+        private const double TurnMs = 5;
         private readonly Random _rnd = new Random(Guid.NewGuid().GetHashCode());
         private readonly int _min, _max;
-        private long _lastSlot, _lastSent, _generation = -1;
-        private bool _any;
+        private readonly List<VmWorker> _waiting = new List<VmWorker>();
+        private long _next;
 
         public StaggerGate(int min, int max) { _min = min; _max = max; }
 
-        public long Reserve(long generation)
+        public long TryTake(VmWorker worker)
         {
-            lock (_sync)
-            {
-                if (generation != _generation)
-                {
-                    // Новое нажатие R2: неиспользованные места прошлого удержания забываются.
-                    _generation = generation;
-                    _lastSlot = _lastSent;
-                }
-                long now = Clock.Now;
-                long slot = now;
-                if (_any)
-                {
-                    slot = Math.Max(now, _lastSlot + Clock.FromMs(_min + _rnd.NextDouble() * (_max - _min)));
-                }
-                _any = true;
-                _lastSlot = slot;
-                return slot;
-            }
+            if (!_waiting.Contains(worker)) { _waiting.Add(worker); }
+            long now = Clock.Now;
+            if (now < _next) { return _next - now; }
+            if (now < _next + Clock.FromMs(TurnMs * _waiting.IndexOf(worker))) { return 1; }
+            _waiting.Remove(worker);
+            _next = now + Clock.FromMs(_min + _rnd.NextDouble() * (_max - _min));
+            return 0;
         }
 
-        public void Sent(long when)
-        {
-            lock (_sync) { if (when > _lastSent) { _lastSent = when; } }
-        }
+        public void Leave(VmWorker worker) { _waiting.Remove(worker); }
     }
 
     // ---------------------------------------------------------------- поток одной ВМ
@@ -255,8 +241,7 @@ namespace VmLootV1
                     try
                     {
                         long generation = _engine.Generation;
-                        long slot = _engine.Gate.Reserve(generation);
-                        if (!WaitForSlot(slot, generation)) { continue; }
+                        if (!WaitForStart(generation)) { continue; }
                         PressOnce();
                         failures = 0;
                         if (WaitHandle.WaitAny(_stopOnly, _rnd.Next(_engine.Config.GapMin, _engine.Config.GapMax + 1)) == 0) { break; }
@@ -284,17 +269,14 @@ namespace VmLootV1
         }
 
         // false: R2 отпущена или остановка, это нажатие отменяется, а не откладывается.
-        private bool WaitForSlot(long slot, long generation)
+        private bool WaitForStart(long generation)
         {
             while (true)
             {
-                if (!_engine.IsLive(generation)) { return false; }
-                double left = Clock.ToMs(slot - Clock.Now);
-                if (left <= 0) { return true; }
-                if (left > 2.5)
-                {
-                    if (WaitHandle.WaitAny(_stopOrIdle, (int)(left - 1.5)) != WaitHandle.WaitTimeout) { return false; }
-                }
+                long ticks = _engine.TryStart(this, generation);
+                if (ticks <= 0) { return ticks == 0; }
+                double left = Clock.ToMs(ticks);
+                if (left > 2.5) { WaitHandle.WaitAny(_stopOrIdle, (int)(left - 1.5)); }
                 else { Thread.SpinWait(50); }
             }
         }
@@ -316,7 +298,6 @@ namespace VmLootV1
         {
             int hold = _rnd.Next(_engine.Config.HoldMin, _engine.Config.HoldMax + 1);
             long t0 = Clock.Now;
-            _engine.Gate.Sent(t0);
             _down = true; // до вызова: при исключении клавиша всё равно будет отпущена
             uint rc = _port.Press();
             long t1 = Clock.Now;
@@ -420,7 +401,16 @@ namespace VmLootV1
         public bool Active { get { return _active; } }
         public bool Stopping { get { return _stopping; } }
         internal long Generation { get { return Interlocked.Read(ref _generation); } }
-        internal bool IsLive(long generation) { return _active && !_stopping && Generation == generation; }
+        private bool IsLive(long generation) { return _active && !_stopping && Generation == generation; }
+
+        internal long TryStart(VmWorker worker, long generation)
+        {
+            lock (_sync)
+            {
+                if (!IsLive(generation)) { Gate.Leave(worker); return -1; }
+                return Gate.TryTake(worker);
+            }
+        }
 
         public bool AllFailed
         {
@@ -460,8 +450,11 @@ namespace VmLootV1
         // Мгновенный сигнал: потоки сами отпускают клавиши. Вызывается из потока горячей клавиши.
         public void SignalStop()
         {
-            _stopping = true;
-            SetActive(false);
+            lock (_sync)
+            {
+                _stopping = true;
+                SetActive(false);
+            }
             StopEvent.Set();
         }
 
