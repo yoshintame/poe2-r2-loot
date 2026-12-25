@@ -18,7 +18,7 @@ jobs:
           $p = Get-Process PoE2-VM-Loot
           Write-Host "Title: $($p.MainWindowTitle)"
           if ($p.MainWindowTitle -notmatch 'PoE2 VM Loot \(') { throw 'The normal version must open without a drawing.' }
-          foreach ($track in 'music.mp3', 'tension.mp3') { if ((Get-Item "$env:LOCALAPPDATA\PoE2-VM-Loot\$track").Length -lt 0.9MB) { throw "No $track." } }
+          foreach ($track in 'music.mp3', 'tension.mp3', 'happy.mp3') { if ((Get-Item "$env:LOCALAPPDATA\PoE2-VM-Loot\$track").Length -lt 0.9MB) { throw "No $track." } }
           [void]$p.CloseMainWindow()
           if (-not $p.WaitForExit(8000)) { throw 'The app did not close.' }
           if (Test-Path "$env:LOCALAPPDATA\PoE2-VM-Loot\src") { throw 'Sources were left behind.' }

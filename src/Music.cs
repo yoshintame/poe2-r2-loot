@@ -6,13 +6,15 @@ namespace VmLootApp
 {
     public static class Music
     {
-        public const string Credit = "Музыка: Kevin MacLeod (incompetech.com), Local Forecast - Elevator и Interloper, CC BY 4.0";
+        public const string Credit = "Музыка: Kevin MacLeod (incompetech.com), CC BY 4.0";
 
         [DllImport("winmm.dll", CharSet = CharSet.Unicode)]
         private static extern int mciSendString(string command, string result, int length, System.IntPtr window);
 
         public static string DefaultPath { get { return Beside("music.mp3"); } }
         public static string TensionPath { get { return Beside("tension.mp3"); } }
+
+        public static string HappyPath { get { return Beside("happy.mp3"); } }
 
         private static string Beside(string name) { return Path.Combine(Path.GetDirectoryName(Application.ExecutablePath), name); }
 
