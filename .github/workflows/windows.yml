@@ -1,0 +1,23 @@
+name: windows
+on:
+  push:
+permissions:
+  contents: read
+jobs:
+  install:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - name: Install and start the app the way a user does
+        shell: powershell
+        env:
+          LOOT_REF: ${{ github.sha }}
+        run: |
+          irm "https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/install.ps1" | iex
+          Start-Sleep -Seconds 8
+          $p = Get-Process PoE2-VM-Loot
+          Write-Host "Title: $($p.MainWindowTitle)"
+          if ($p.MainWindowTitle -notmatch 'PoE2 VM Loot') { throw 'The window did not open.' }
+          [void]$p.CloseMainWindow()
+          if (-not $p.WaitForExit(8000)) { throw 'The app did not close.' }
+          if (-not (Test-Path "$env:APPDATA\PoE2-VM-Loot\settings.xml")) { throw 'Settings were not saved.' }

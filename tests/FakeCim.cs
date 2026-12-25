@@ -6,6 +6,8 @@ namespace FakeHyperV
 {
     public sealed class Vm
     {
+        public string Id, Name = "vm";
+        public ushort State = 2;
         public uint PressCode, ReleaseCode, StateCode;
         public bool NoKeyboard, NoKeyState, ReleaseThrows, StateThrows;
         public bool Down;
@@ -19,7 +21,7 @@ namespace FakeHyperV
 
         public static Vm Add(string id)
         {
-            Vm vm = new Vm();
+            Vm vm = new Vm { Id = id };
             Vms[id] = vm;
             return vm;
         }
@@ -38,8 +40,22 @@ namespace Microsoft.Management.Infrastructure
     public sealed class CimInstance : IDisposable
     {
         internal Vm Vm;
+        public Dictionary<string, CimProperty> CimInstanceProperties
+        {
+            get
+            {
+                return new Dictionary<string, CimProperty>
+                {
+                    { "Name", new CimProperty { Value = Vm.Id } },
+                    { "ElementName", new CimProperty { Value = Vm.Name } },
+                    { "EnabledState", new CimProperty { Value = Vm.State } }
+                };
+            }
+        }
         public void Dispose() { }
     }
+
+    public sealed class CimProperty { public object Value { get; internal set; } }
 
     public sealed class CimMethodParameter
     {
@@ -73,6 +89,12 @@ namespace Microsoft.Management.Infrastructure
     public sealed class CimSession : IDisposable
     {
         public static CimSession Create(string computer) { return new CimSession(); }
+
+        public IEnumerable<CimInstance> QueryInstances(string ns, string dialect, string query)
+        {
+            yield return new CimInstance { Vm = new Vm { Id = "HOST", Name = "host" } };
+            foreach (Vm vm in HostState.Vms.Values) { yield return new CimInstance { Vm = vm }; }
+        }
 
         public IEnumerable<CimInstance> QueryInstances(string ns, string dialect, string query, CimOperationOptions options)
         {
