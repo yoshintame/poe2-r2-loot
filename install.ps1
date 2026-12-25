@@ -6,8 +6,11 @@ $repo = 'yoshintame/telefon'
 $dir = Join-Path $env:LOCALAPPDATA 'telefon'
 $exe = Join-Path $dir 'telefon.exe'
 $src = Join-Path $dir 'src'
+$config = Join-Path $env:APPDATA 'telefon'
+$oldDir = Join-Path $env:LOCALAPPDATA 'PoE2-VM-Loot'
+$oldConfig = Join-Path $env:APPDATA 'PoE2-VM-Loot'
 
-if (Get-Process -Name 'telefon' -ErrorAction SilentlyContinue) {
+if (Get-Process -Name 'telefon', 'PoE2-VM-Loot' -ErrorAction SilentlyContinue) {
     Write-Host 'Программа сейчас открыта. Закройте её и запустите команду ещё раз.' -ForegroundColor Yellow
     return
 }
@@ -38,6 +41,8 @@ $utf8 = New-Object Text.UTF8Encoding($true)
 [IO.File]::WriteAllText((Join-Path $src 'Version.cs'), "[assembly: System.Reflection.AssemblyInformationalVersion(`"$short`")]", $utf8)
 
 $shared = Join-Path $dir 'shared.key'
+$oldShared = Join-Path $oldDir 'shared.key'
+if ((Test-Path $oldShared) -and -not (Test-Path $shared)) { Copy-Item $oldShared $shared }
 if ($env:LOOT_KEY) {
     if ($env:LOOT_KEY -notmatch '^[A-Za-z0-9+/]+=*$') { throw 'Команда скопирована не полностью. Попросите прислать её ещё раз.' }
     [IO.File]::WriteAllText($shared, $env:LOOT_KEY)
@@ -61,10 +66,24 @@ Move-Item $new $exe -Force
 foreach ($track in 'music.mp3', 'tension.mp3', 'happy.mp3') { Move-Item (Join-Path $src $track) (Join-Path $dir $track) -Force }
 Remove-Item $src -Recurse -Force
 
-$link = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path ([Environment]::GetFolderPath('Desktop')) 'telefon.lnk'))
+if ((Test-Path $oldConfig) -and -not (Test-Path $config)) {
+    $copy = "$config.new"
+    if (Test-Path $copy) { Remove-Item $copy -Recurse -Force }
+    Copy-Item $oldConfig $copy -Recurse
+    Move-Item $copy $config
+    Write-Host 'Настройки перенесены из PoE2 VM Loot.'
+}
+
+$desktop = [Environment]::GetFolderPath('Desktop')
+$link = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $desktop 'telefon.lnk'))
 $link.TargetPath = $exe
 $link.WorkingDirectory = $dir
 $link.Save()
+
+$old = @('PoE2-VM-Loot.exe', 'new.exe', 'music.mp3', 'tension.mp3', 'happy.mp3', 'shared.key', 'src' | ForEach-Object { Join-Path $oldDir $_ }) + (Join-Path $desktop 'PoE2 VM Loot.lnk')
+$old | Where-Object { Test-Path $_ } | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+if ((Test-Path $oldDir) -and -not (Get-ChildItem $oldDir -Force)) { Remove-Item $oldDir }
+if ($old | Where-Object { Test-Path $_ }) { Write-Host "Старая версия удалена не полностью: $oldDir" -ForegroundColor Yellow }
 
 Write-Host "Готово, версия $short. Ярлык «telefon» на рабочем столе." -ForegroundColor Green
 Start-Process $exe
