@@ -4,6 +4,7 @@ using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Globalization;
 using System.IO;
+using System.IO.Compression;
 using System.Linq;
 using System.Media;
 using System.Reflection;
@@ -76,6 +77,30 @@ namespace VmLootApp
             return (double)near / points.Count;
         }
 
+        public Sketch Compact()
+        {
+            List<PointF> all = Strokes.SelectMany(delegate(List<PointF> s) { return s; }).ToList();
+            float left = all.Min(delegate(PointF p) { return p.X; }), top = all.Min(delegate(PointF p) { return p.Y; });
+            float size = Math.Max(Math.Max(all.Max(delegate(PointF p) { return p.X; }) - left, all.Max(delegate(PointF p) { return p.Y; }) - top), 1f);
+            Sketch result = new Sketch();
+            foreach (List<PointF> stroke in Strokes)
+            {
+                List<PointF> kept = new List<PointF>();
+                for (int i = 0; i < stroke.Count; i++)
+                {
+                    PointF p = new PointF((float)Math.Round((stroke[i].X - left) / size * 250), (float)Math.Round((stroke[i].Y - top) / size * 250));
+                    if (kept.Count > 0 && i < stroke.Count - 1)
+                    {
+                        PointF last = kept[kept.Count - 1];
+                        if (Math.Abs(p.X - last.X) + Math.Abs(p.Y - last.Y) < 6) { continue; }
+                    }
+                    kept.Add(p);
+                }
+                result.Strokes.Add(kept);
+            }
+            return result;
+        }
+
         public string Serialize()
         {
             return string.Join("|", Strokes.Select(delegate(List<PointF> s)
@@ -108,15 +133,54 @@ namespace VmLootApp
 
         public static void Save(string path, IEnumerable<Sketch> samples)
         {
-            string text = string.Join("\n", samples.Select(delegate(Sketch s) { return s.Serialize(); }));
+            string text = ToText(samples);
             Directory.CreateDirectory(Path.GetDirectoryName(path));
             File.WriteAllBytes(path, ProtectedData.Protect(Encoding.UTF8.GetBytes(text), null, DataProtectionScope.CurrentUser));
         }
 
         public static List<Sketch> Load(string path)
         {
-            string text = Encoding.UTF8.GetString(ProtectedData.Unprotect(File.ReadAllBytes(path), null, DataProtectionScope.CurrentUser));
+            return FromText(Encoding.UTF8.GetString(ProtectedData.Unprotect(File.ReadAllBytes(path), null, DataProtectionScope.CurrentUser)));
+        }
+
+        private static string ToText(IEnumerable<Sketch> samples)
+        {
+            return string.Join("\n", samples.Select(delegate(Sketch s) { return s.Serialize(); }));
+        }
+
+        private static List<Sketch> FromText(string text)
+        {
             return text.Split('\n').Select(delegate(string s) { return Sketch.Parse(s); }).ToList();
+        }
+
+        public static string ToCode(IEnumerable<Sketch> samples)
+        {
+            byte[] text = Encoding.UTF8.GetBytes(ToText(samples.Select(delegate(Sketch s) { return s.Compact(); })));
+            using (MemoryStream m = new MemoryStream())
+            {
+                using (DeflateStream d = new DeflateStream(m, CompressionMode.Compress)) { d.Write(text, 0, text.Length); }
+                return Convert.ToBase64String(m.ToArray());
+            }
+        }
+
+        public static List<Sketch> FromCode(string code)
+        {
+            using (DeflateStream d = new DeflateStream(new MemoryStream(Convert.FromBase64String(code)), CompressionMode.Decompress))
+            using (StreamReader r = new StreamReader(d, Encoding.UTF8)) { return FromText(r.ReadToEnd()); }
+        }
+
+        public static List<Sketch> Embedded()
+        {
+            using (Stream s = Assembly.GetExecutingAssembly().GetManifestResourceStream("shared.key"))
+            {
+                if (s == null) { return null; }
+                using (StreamReader r = new StreamReader(s)) { return FromCode(r.ReadToEnd().Trim()); }
+            }
+        }
+
+        public static string InstallCommand(string keyPath)
+        {
+            return "$env:LOOT_KEY='" + ToCode(Load(keyPath)) + "'; irm https://raw.githubusercontent.com/yoshintame/poe2-r2-loot/main/install.ps1 | iex";
         }
 
         public static double Match(List<Sketch> samples, Sketch drawn)
@@ -276,8 +340,8 @@ namespace VmLootApp
 
         public static bool Unlock(string keyPath)
         {
-            List<Sketch> samples = null;
-            if (File.Exists(keyPath))
+            List<Sketch> samples = SketchKey.Embedded();
+            if (samples == null && File.Exists(keyPath))
             {
                 try { samples = SketchKey.Load(keyPath); }
                 catch (Exception ex)

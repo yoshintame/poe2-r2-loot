@@ -71,6 +71,13 @@ public static class SketchTests
         Check("saved key", SketchKey.Match(SketchKey.Load(path), star), true);
         Check("key is not readable text", File.ReadAllText(path).Contains("100,250") ? 0 : 1, true);
         File.Delete(path);
+        string code = SketchKey.ToCode(new Sketch[] { Redraw(house, 6, 1.3, 40, 0.02), Redraw(star, 6, 0.8, 10, 0) });
+        System.Collections.Generic.List<Sketch> shared = SketchKey.FromCode(code);
+        Check("shared code, house", SketchKey.Match(shared, Redraw(house, 5, 0.9, 5, -0.02)), true);
+        Check("shared code, star", SketchKey.Match(shared, star), true);
+        Check("shared code, box", SketchKey.Match(shared, box), false);
+        Check("shared code is short, " + code.Length, code.Length < 3000 ? 1 : 0, true);
+        Check("no embedded drawing by default", SketchKey.Embedded() == null ? 1 : 0, true);
         if (args.Length > 0) { File.WriteAllBytes(args[0], Scream.Wave()); }
         Console.WriteLine("sketch: " + _failed + " failed");
         return _failed == 0 ? 0 : 1;

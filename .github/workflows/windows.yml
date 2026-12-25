@@ -27,6 +27,23 @@ jobs:
         run: |
           New-Item -ItemType Directory shots | Out-Null
           .\tests\app.ps1 "$env:LOCALAPPDATA\PoE2-VM-Loot\PoE2-VM-Loot.exe" "$PWD\shots"
+      - name: Install with a shared drawing, then update without it
+        shell: powershell
+        env:
+          LOOT_REF: ${{ github.sha }}
+        run: |
+          $exe = "$env:LOCALAPPDATA\PoE2-VM-Loot\PoE2-VM-Loot.exe"
+          $code = powershell -NoProfile -Command "[void][Reflection.Assembly]::LoadFrom('$exe'); [VmLootApp.SketchKey]::ToCode([VmLootApp.Sketch[]]@([VmLootApp.Sketch]::Parse('0,100 0,250 200,250 200,100 0,100|0,100 100,0 200,100')))"
+          foreach ($key in $code, '') {
+            $env:LOOT_KEY = $key
+            Get-Content -Raw -Encoding UTF8 .\install.ps1 | iex
+            Start-Sleep -Seconds 3
+            Get-Process PoE2-VM-Loot | Stop-Process -Force
+            Start-Sleep -Seconds 1
+            $score = powershell -NoProfile -Command "[void][Reflection.Assembly]::LoadFrom('$exe'); [VmLootApp.SketchKey]::Match([VmLootApp.SketchKey]::Embedded(), [VmLootApp.Sketch]::Parse('0,100 0,250 200,250 200,100 0,100|0,100 100,0 200,100')) -ge 0.9"
+            Write-Host "Embedded drawing works: $score"
+            if ($score -ne 'True') { throw 'The shared drawing is not in the program.' }
+          }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
