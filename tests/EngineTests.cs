@@ -70,6 +70,7 @@ public sealed class FakePort : IKeyPort
         Enter();
         try
         {
+            if (Disposed) { throw new ObjectDisposedException("FakePort"); }
             _vm.OnRelease(_index);
             uint code = _vm.ReleaseCode(_index);
             if (code == 0) { lock (_vm.Sync) { if (_vm.Down) { _vm.UpAt = Tests.Now; } _vm.Down = false; } }
@@ -521,6 +522,58 @@ public static class Tests
         ConsoleClose(port, 2);
         press.Join();
         Check(!vm.IsDown, "late press left the key down");
+    }
+
+    public static void CloseGuard_DisposeWaitsForRunningClose()
+    {
+        FakeVm vm = new FakeVm();
+        int calls = 0;
+        bool disposedUnderClose = false;
+        vm.OnRelease = delegate
+        {
+            Interlocked.Increment(ref calls);
+            Thread.Sleep(30);
+            if (vm.Ports[0].Disposed) { disposedUnderClose = true; }
+        };
+        vm.ReleaseCode = delegate { return calls < 6 ? 32775u : 0u; };
+        IKeyPort port = (IKeyPort)Guard(vm.Open());
+        port.Press();
+        Thread close = new Thread(delegate() { ConsoleClose(port, 2); });
+        close.Start();
+        Check(Until(delegate { return Thread.VolatileRead(ref calls) > 0; }, 500), "close did not start");
+        port.Dispose();
+        close.Join();
+        Check(!vm.IsDown, "key stayed down");
+        Check(!disposedUnderClose, "port was disposed under the close handler");
+        Check(vm.Ports[0].Disposed, "port was not disposed after the close");
+    }
+
+    public static void CloseGuard_ReleasesHeldKeyAfterDispose()
+    {
+        FakeVm vm = new FakeVm();
+        IKeyPort port = (IKeyPort)Guard(vm.Open());
+        port.Press();
+        port.Dispose();
+        ConsoleClose(port, 2);
+        Check(!vm.IsDown, "key stayed down");
+    }
+
+    public static void CloseGuard_StuckTestKeyStaysInDeadline()
+    {
+        FakeVm vm = new FakeVm();
+        vm.ReleaseCode = delegate { return 32775; };
+        IKeyPort port = (IKeyPort)Guard(vm.Open());
+        port.Press();
+        double t = Now;
+        Thread close = new Thread(delegate() { ConsoleClose(port, 2); });
+        close.Start();
+        Thread.Sleep(100);
+        bool refused = false;
+        try { port.Press(); } catch (InvalidOperationException) { refused = true; }
+        port.Dispose();
+        close.Join();
+        Check(Now - t < StopLimitMs, "took " + (Now - t) + " ms");
+        Check(refused && vm.Count == 1, "press accepted during close");
     }
 
     public static void CloseGuard_StopsEngine()

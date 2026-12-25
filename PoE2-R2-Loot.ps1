@@ -241,17 +241,25 @@ namespace VmLootV1
 
         public uint Release() { return _key.Release(_port); }
         public bool IsPressed() { return _port.IsPressed(); }
-        public void Dispose() { _port.Dispose(); }
+
+        public void Dispose()
+        {
+            lock (_sync) { if (_key.Down) { return; } }
+            _port.Dispose();
+        }
 
         internal void Close()
         {
-            lock (_sync) { _closing = true; }
             long deadline = Clock.Now + Clock.FromMs(Engine.StopTimeoutMs);
-            while (_key.Down && Clock.Now < deadline)
+            lock (_sync)
             {
-                try { Release(); }
-                catch (Exception) { }
-                if (_key.Down) { Thread.Sleep(20); }
+                _closing = true;
+                while (_key.Down && Clock.Now < deadline)
+                {
+                    try { Release(); }
+                    catch (Exception) { }
+                    if (_key.Down) { Thread.Sleep(20); }
+                }
             }
         }
     }
