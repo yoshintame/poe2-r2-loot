@@ -29,9 +29,21 @@ $scream.Play($lock)
 if ($watch.Elapsed.TotalSeconds -lt 2 -or $watch.Elapsed.TotalSeconds -gt 8) { throw "The scream took $($watch.Elapsed.TotalSeconds) s." }
 $lock.Close()
 
-$main = New-Object VmLootApp.MainForm("$temp\settings.xml")
-Save-Form $main 'main' 3
-$main.Close()
+try { Set-DisplayResolution -Width 1920 -Height 1080 -Force } catch { Write-Host "Resolution: $($_.Exception.Message)" }
+Start-Sleep -Seconds 1
+Write-Host "Screen: $([Windows.Forms.Screen]::PrimaryScreen.WorkingArea)"
+foreach ($scale in 1, 1.5) {
+    $main = New-Object VmLootApp.MainForm("$temp\settings.xml")
+    if ($scale -ne 1) {
+        $main.Font = New-Object Drawing.Font('Segoe UI', (9.75 * $scale))
+        $main.AutoScaleDimensions = New-Object Drawing.SizeF((96 / $scale), (96 / $scale))
+    }
+    Save-Form $main "main-$scale" 2
+    $list = $main.GetType().GetField('_list', [Reflection.BindingFlags]'NonPublic,Instance').GetValue($main)
+    Write-Host "Scale ${scale}: form $($main.Size), list height $($list.Height)"
+    if ($list.Height -lt 90 * $scale) { throw 'The VM list is too small.' }
+    $main.Close()
+}
 if (-not (Test-Path "$temp\settings.xml")) { throw 'Settings were not saved.' }
 Remove-Item $temp -Recurse
 Write-Host 'app: all checks passed'

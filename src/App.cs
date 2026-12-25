@@ -246,6 +246,8 @@ namespace VmLootApp
         private readonly System.Windows.Forms.Timer _timer = new System.Windows.Forms.Timer();
         private readonly List<Control> _editable = new List<Control>();
 
+        private TableLayoutPanel _root;
+        private float _headerHeight;
         private Mode _mode = Mode.Idle;
         private Engine _engine;
         private InputMonitor _monitor;
@@ -275,12 +277,12 @@ namespace VmLootApp
             string version = info.Length > 0 ? ((AssemblyInformationalVersionAttribute)info[0]).InformationalVersion : "dev";
             Text = "PoE2 VM Loot (" + version + ")";
             Font = new Font("Segoe UI", 9.75f);
-            AutoScaleMode = AutoScaleMode.Font;
+            AutoScaleDimensions = new SizeF(96, 96);
+            AutoScaleMode = AutoScaleMode.Dpi;
             StartPosition = FormStartPosition.CenterScreen;
-            ClientSize = new Size(640, Math.Min(850, Screen.PrimaryScreen.WorkingArea.Height - 60));
-            MinimumSize = new Size(600, 640);
+            ClientSize = new Size(640, 850);
 
-            TableLayoutPanel root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, Padding = new Padding(10) };
+            TableLayoutPanel root = _root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, Padding = new Padding(10) };
             root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             Controls.Add(root);
 
@@ -311,6 +313,30 @@ namespace VmLootApp
             AddRow(root, bottom, new RowStyle(SizeType.Absolute, 44));
             Skin.Apply(this);
             _header.Moving = true;
+        }
+
+        protected override void OnLoad(EventArgs e)
+        {
+            base.OnLoad(e);
+            _headerHeight = _root.RowStyles[0].Height;
+            Rectangle area = Screen.FromControl(this).WorkingArea;
+            Size = new Size(Math.Min(Width, area.Width), Math.Min(Height, area.Height));
+            Location = new Point(area.X + (area.Width - Width) / 2, area.Y + (area.Height - Height) / 2);
+            FitHeader();
+        }
+
+        protected override void OnResize(EventArgs e)
+        {
+            base.OnResize(e);
+            if (_headerHeight > 0 && WindowState != FormWindowState.Minimized) { FitHeader(); }
+        }
+
+        private void FitHeader()
+        {
+            float height = ClientSize.Height >= _headerHeight / 124 * 770 ? _headerHeight : 0;
+            if (_root.RowStyles[0].Height == height) { return; }
+            _root.RowStyles[0].Height = height;
+            _header.Visible = height > 0;
         }
 
         private static void AddRow(TableLayoutPanel panel, Control control, RowStyle style)

@@ -206,6 +206,8 @@ namespace VmLootApp
 
             Text = "PoE2 VM Loot";
             Font = new Font("Segoe UI", 9.75f);
+            AutoScaleDimensions = new SizeF(96, 96);
+            AutoScaleMode = AutoScaleMode.Dpi;
             StartPosition = FormStartPosition.CenterScreen;
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
