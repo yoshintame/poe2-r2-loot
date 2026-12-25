@@ -229,15 +229,17 @@ namespace VmLootApp
         }
     }
 
-    public sealed class MainForm : Form
+    public sealed class MainForm : SkinForm
     {
         private enum Mode { Idle, Busy, Running }
 
         private readonly string _configPath;
         private readonly AppConfig _config;
         private readonly ListView _list = new ListView();
-        private readonly Button _refresh = new Button(), _check = new Button(), _release = new Button();
-        private readonly Button _bindPad = new Button(), _bindKey = new Button(), _start = new Button(), _stop = new Button(), _changeKey = new Button();
+        private readonly Button _refresh = new SkinButton(), _check = new SkinButton(), _release = new SkinButton();
+        private readonly Button _bindPad = new SkinButton(), _bindKey = new SkinButton(), _changeKey = new SkinButton();
+        private readonly Button _start = new MarkButton(Color.FromArgb(84, 174, 92)), _stop = new MarkButton(Color.FromArgb(218, 56, 48));
+        private readonly SkinHeader _header = new SkinHeader();
         private readonly Label _padName = new Label(), _keyName = new Label(), _status = new Label(), _padState = new Label();
         private readonly TextBox _log = new TextBox();
         private readonly NumericUpDown[] _numbers = new NumericUpDown[6];
@@ -259,7 +261,7 @@ namespace VmLootApp
             _config = AppConfig.Load(configPath);
             Build();
             ShowBindings();
-            SetMode(Mode.Idle, "Остановлено", SystemColors.ControlDarkDark);
+            SetMode(Mode.Idle, "Остановлено", Skin.Soft);
             _timer.Interval = 100;
             _timer.Tick += delegate { OnTick(); };
             _timer.Start();
@@ -275,34 +277,40 @@ namespace VmLootApp
             Font = new Font("Segoe UI", 9.75f);
             AutoScaleMode = AutoScaleMode.Font;
             StartPosition = FormStartPosition.CenterScreen;
-            ClientSize = new Size(600, 700);
-            MinimumSize = new Size(560, 640);
+            ClientSize = new Size(640, Math.Min(850, Screen.PrimaryScreen.WorkingArea.Height - 60));
+            MinimumSize = new Size(600, 640);
 
             TableLayoutPanel root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, Padding = new Padding(10) };
             root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             Controls.Add(root);
 
-            AddRow(root, MachinesBox(), new RowStyle(SizeType.Percent, 60));
-            AddRow(root, BindingsBox(), new RowStyle(SizeType.Absolute, 112));
-            AddRow(root, TimingsBox(), new RowStyle(SizeType.Absolute, 146));
-            AddRow(root, RunPanel(), new RowStyle(SizeType.Absolute, 72));
+            AddRow(root, _header, new RowStyle(SizeType.Absolute, 124));
+            AddRow(root, MachinesBox(), new RowStyle(SizeType.Percent, 70));
+            AddRow(root, BindingsBox(), new RowStyle(SizeType.Absolute, 116));
+            AddRow(root, TimingsBox(), new RowStyle(SizeType.Absolute, 148));
+            AddRow(root, RunPanel(), new RowStyle(SizeType.Absolute, 90));
             _log.Multiline = true;
             _log.ReadOnly = true;
             _log.ScrollBars = ScrollBars.Vertical;
-            _log.BackColor = SystemColors.Window;
+            _log.BackColor = Skin.Ink;
+            _log.ForeColor = Skin.Money;
+            _log.BorderStyle = BorderStyle.FixedSingle;
+            _log.Font = new Font("Consolas", 9f);
             _log.Dock = DockStyle.Fill;
-            AddRow(root, _log, new RowStyle(SizeType.Percent, 40));
+            AddRow(root, _log, new RowStyle(SizeType.Percent, 30));
             Setup(_changeKey, "Сменить рисунок", delegate { if (LockForm.Change(this, SketchKey.DefaultPath)) { Say("Секретный рисунок изменён."); } });
             _editable.Add(_changeKey);
             FlowLayoutPanel bottom = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false };
             Label warning = new Label
             {
-                AutoSize = true, Anchor = AnchorStyles.Left, ForeColor = SystemColors.GrayText, Margin = new Padding(8, 10, 0, 0),
-                Text = "Нарушает правила Path of Exile 2: аккаунты могут заблокировать."
+                AutoSize = true, Anchor = AnchorStyles.Left, ForeColor = Skin.Soft, Margin = new Padding(8, 10, 0, 0),
+                Text = "Нарушает правила PoE 2, возможен бан аккаунтов."
             };
             bottom.Controls.Add(_changeKey);
             bottom.Controls.Add(warning);
             AddRow(root, bottom, new RowStyle(SizeType.Absolute, 44));
+            Skin.Apply(this);
+            _header.Moving = true;
         }
 
         private static void AddRow(TableLayoutPanel panel, Control control, RowStyle style)
@@ -312,9 +320,9 @@ namespace VmLootApp
             panel.Controls.Add(control, 0, panel.RowCount - 1);
         }
 
-        private static GroupBox Box(string title, Control content)
+        private static SkinBox Box(string title, Control content)
         {
-            GroupBox box = new GroupBox { Text = title, Dock = DockStyle.Fill, Padding = new Padding(8) };
+            SkinBox box = new SkinBox(title);
             content.Dock = DockStyle.Fill;
             box.Controls.Add(content);
             return box;
@@ -336,9 +344,20 @@ namespace VmLootApp
             _list.HideSelection = true;
             _list.HeaderStyle = ColumnHeaderStyle.Nonclickable;
             _list.Dock = DockStyle.Fill;
+            _list.BackColor = Skin.Deep;
+            _list.ForeColor = Color.White;
+            _list.BorderStyle = BorderStyle.None;
+            _list.OwnerDraw = true;
+            _list.DrawItem += delegate(object sender, DrawListViewItemEventArgs e) { e.DrawDefault = true; };
+            _list.DrawSubItem += delegate(object sender, DrawListViewSubItemEventArgs e) { e.DrawDefault = true; };
+            _list.DrawColumnHeader += delegate(object sender, DrawListViewColumnHeaderEventArgs e)
+            {
+                using (SolidBrush b = new SolidBrush(Skin.Ink)) { e.Graphics.FillRectangle(b, e.Bounds); }
+                TextRenderer.DrawText(e.Graphics, e.Header.Text, _list.Font, e.Bounds, Skin.Cyan, TextFormatFlags.Left | TextFormatFlags.VerticalCenter);
+            };
             _list.Columns.Add("ВМ", 250);
             _list.Columns.Add("Состояние", 150);
-            _list.Columns.Add("Нажатий", 90);
+            _list.Columns.Add("Нажатий", 170);
             _list.ItemCheck += delegate(object sender, ItemCheckEventArgs e)
             {
                 if (!_loadingList && _mode != Mode.Idle) { e.NewValue = e.CurrentValue; }
@@ -393,7 +412,7 @@ namespace VmLootApp
             AddTiming(t, 0, "Удержание клавиши", 10, 2000, _config.HoldMin, _config.HoldMax);
             AddTiming(t, 1, "Интервал между ВМ", 0, 1000, _config.StaggerMin, _config.StaggerMax);
             AddTiming(t, 2, "Пауза в одной ВМ", 5, 5000, _config.GapMin, _config.GapMax);
-            Button reset = new Button();
+            Button reset = new SkinButton();
             Setup(reset, "Сбросить", delegate { SetNumbers(new AppConfig()); });
             t.Controls.Add(reset, 4, 1);
             _editable.Add(reset);
@@ -425,44 +444,27 @@ namespace VmLootApp
 
         private Control RunPanel()
         {
-            BigButton(_start, "Старт", delegate { StartRun(); });
-            BigButton(_stop, "Стоп", delegate { StopRun("Остановлено"); });
+            _start.Click += delegate { StartRun(); };
+            _stop.Click += delegate { StopRun("Остановлено"); };
             _status.AutoSize = true;
             _status.Font = new Font(Font.FontFamily, 13f, FontStyle.Bold);
             _padState.AutoSize = true;
-            _padState.ForeColor = SystemColors.GrayText;
-            FlowLayoutPanel texts = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, AutoSize = true, WrapContents = false, Padding = new Padding(8, 2, 0, 0) };
+            _padState.ForeColor = Skin.Soft;
+            FlowLayoutPanel texts = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, AutoSize = true, WrapContents = false, Padding = new Padding(10, 14, 0, 0) };
             texts.Controls.Add(_status);
             texts.Controls.Add(_padState);
-            FlowLayoutPanel panel = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = false, Padding = new Padding(0, 6, 0, 6) };
+            FlowLayoutPanel panel = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = false, Padding = new Padding(0, 2, 0, 2) };
             panel.Controls.Add(_start);
             panel.Controls.Add(_stop);
             panel.Controls.Add(texts);
             return panel;
         }
 
-        private void BigButton(Button b, string text, EventHandler click)
-        {
-            Setup(b, text, click);
-            b.AutoSize = false;
-            b.Size = new Size(112, 48);
-            b.Font = new Font(Font.FontFamily, 13f, FontStyle.Bold);
-            b.FlatStyle = FlatStyle.Flat;
-        }
-
-        private static void Colorize(Button b, bool enabled, Color color)
-        {
-            b.Enabled = enabled;
-            b.BackColor = enabled ? color : SystemColors.Control;
-            b.ForeColor = enabled ? Color.White : SystemColors.GrayText;
-        }
-
         private void SetMode(Mode mode, string status, Color color)
         {
             _mode = mode;
             foreach (Control c in _editable) { c.Enabled = mode == Mode.Idle; }
-            Colorize(_start, mode == Mode.Idle, Color.FromArgb(76, 160, 80));
-            Colorize(_stop, mode == Mode.Running, Color.FromArgb(214, 52, 46));
+            _header.Moving = mode != Mode.Running;
             SetStatus(status, color);
             _padState.Text = mode == Mode.Running
                 ? "Ctrl+Shift+F11: аварийная остановка"
@@ -512,13 +514,13 @@ namespace VmLootApp
         private async void RefreshMachines()
         {
             if (_mode != Mode.Idle) { return; }
-            SetMode(Mode.Busy, "Ищу ВМ...", SystemColors.ControlDarkDark);
+            SetMode(Mode.Busy, "Ищу ВМ...", Skin.Soft);
             List<Machine> all = null;
             string error = null;
             try { all = await Task.Run(delegate { return Machine.LoadAll(); }); }
             catch (Exception ex) { error = ex.Message; }
             if (all != null) { ShowMachines(all); }
-            SetMode(Mode.Idle, "Остановлено", SystemColors.ControlDarkDark);
+            SetMode(Mode.Idle, "Остановлено", Skin.Soft);
             if (error != null) { Say("Не удалось получить список ВМ: " + error); }
             else if (all.Count == 0) { Say("ВМ Hyper-V не найдены."); }
             FinishClosing();
@@ -532,7 +534,7 @@ namespace VmLootApp
             foreach (Machine m in all)
             {
                 ListViewItem item = new ListViewItem(new string[] { m.Name, m.Running ? "запущена" : "выключена", "" }) { Tag = m };
-                if (!m.Running) { item.ForeColor = SystemColors.GrayText; }
+                if (!m.Running) { item.ForeColor = Color.FromArgb(140, 124, 176); }
                 item.Checked = _config.Machines.Contains(m.Id);
                 _list.Items.Add(item);
             }
@@ -551,7 +553,7 @@ namespace VmLootApp
 
         private async void BindPad()
         {
-            SetMode(Mode.Busy, "Нажмите кнопку на геймпаде", Color.DarkOrange);
+            SetMode(Mode.Busy, "Нажмите кнопку на геймпаде", Color.Gold);
             _padState.Text = "Жду 10 секунд. Esc: отмена";
             _cancelBind = false;
             PadButton? found = null;
@@ -567,13 +569,13 @@ namespace VmLootApp
             }
             else if (error != null) { Say("Не удалось прочитать геймпад: " + error); }
             else if (!_cancelBind) { Say("Геймпад не ответил. Проверьте подключение и режим XInput."); }
-            SetMode(Mode.Idle, "Остановлено", SystemColors.ControlDarkDark);
+            SetMode(Mode.Idle, "Остановлено", Skin.Soft);
             FinishClosing();
         }
 
         private void BindKey()
         {
-            SetMode(Mode.Busy, "Нажмите клавишу на клавиатуре", Color.DarkOrange);
+            SetMode(Mode.Busy, "Нажмите клавишу на клавиатуре", Color.Gold);
             _padState.Text = "Esc: отмена";
             _bindingKey = true;
             ActiveControl = null;
@@ -593,7 +595,7 @@ namespace VmLootApp
                     SaveConfig();
                     Say("Клавиша для ВМ: " + Names.OfKey(_config.KeyCode));
                 }
-                SetMode(Mode.Idle, "Остановлено", SystemColors.ControlDarkDark);
+                SetMode(Mode.Idle, "Остановлено", Skin.Soft);
                 return true;
             }
             if (key == Keys.Escape && _mode == Mode.Busy) { _cancelBind = true; return true; }
@@ -607,7 +609,7 @@ namespace VmLootApp
             string text = "В каждой отмеченной ВМ откройте Блокнот и щёлкните в поле текста.\n\n"
                 + "Программа нажмёт клавишу " + Names.OfKey(_config.KeyCode) + " пять раз. Если открыта игра, нажатия уйдут в неё.";
             if (MessageBox.Show(this, text, "Проверка ввода", MessageBoxButtons.OKCancel, MessageBoxIcon.Information) != DialogResult.OK) { return; }
-            SetMode(Mode.Busy, "Проверяю ввод...", Color.DarkOrange);
+            SetMode(Mode.Busy, "Проверяю ввод...", Color.Gold);
             _cancelCheck = false;
             uint key = (uint)_config.KeyCode;
             InputMonitor monitor = new InputMonitor();
@@ -621,7 +623,7 @@ namespace VmLootApp
                 Say(m.Name + ": " + result);
             }
             await Task.Run(delegate { monitor.Quit(); });
-            SetMode(Mode.Idle, "Остановлено", SystemColors.ControlDarkDark);
+            SetMode(Mode.Idle, "Остановлено", Skin.Soft);
             FinishClosing();
         }
 
@@ -629,26 +631,27 @@ namespace VmLootApp
         {
             List<Machine> machines = Selected();
             if (machines.Count == 0) { return; }
-            SetMode(Mode.Busy, "Отпускаю клавишу...", Color.DarkOrange);
+            SetMode(Mode.Busy, "Отпускаю клавишу...", Color.Gold);
             uint key = (uint)_config.KeyCode;
             foreach (Machine m in machines)
             {
                 string id = m.Id;
                 Say(m.Name + ": " + await Task.Run(delegate { return InputCheck.Release(id, key); }));
             }
-            SetMode(Mode.Idle, "Остановлено", SystemColors.ControlDarkDark);
+            SetMode(Mode.Idle, "Остановлено", Skin.Soft);
             FinishClosing();
         }
 
         private async void StartRun()
         {
+            if (_mode != Mode.Idle) { return; }
             SaveConfig();
             string invalid = _config.Validate();
             if (invalid != null) { Say(invalid); return; }
             List<Machine> machines = Selected();
             if (machines.Count == 0) { return; }
 
-            SetMode(Mode.Busy, "Подключаюсь к ВМ...", Color.DarkOrange);
+            SetMode(Mode.Busy, "Подключаюсь к ВМ...", Color.Gold);
             string[] names = machines.Select(delegate(Machine m) { return m.Name; }).ToArray();
             string[] ids = machines.Select(delegate(Machine m) { return m.Id; }).ToArray();
             uint key = (uint)_config.KeyCode;
@@ -666,7 +669,7 @@ namespace VmLootApp
             {
                 if (engine != null) { Engine unused = engine; await Task.Run(delegate { foreach (VmWorker w in unused.Workers) { w.DisposePorts(); } }); }
                 if (sources != null) { foreach (PadSource s in sources) { s.Dispose(); } }
-                SetMode(Mode.Idle, "Остановлено", SystemColors.ControlDarkDark);
+                SetMode(Mode.Idle, "Остановлено", Skin.Soft);
                 FinishClosing();
                 return;
             }
@@ -681,7 +684,7 @@ namespace VmLootApp
             _monitor.Start();
             _monitor.Attach(_engine);
             if (button == PadButton.R2) { _monitor.Watch(_pad, 89, 51); } else { _monitor.Watch(_pad, 128, 127); }
-            SetMode(Mode.Running, "Жду кнопку", Color.SteelBlue);
+            SetMode(Mode.Running, "Жду кнопку", Skin.Cyan);
             Say("Запущено: " + string.Join(", ", names) + ". Удерживайте: " + Names.Of(button) + ".");
             Say("Аварийная остановка: Ctrl+Shift+F11.");
         }
@@ -689,7 +692,7 @@ namespace VmLootApp
         private async void StopRun(string reason)
         {
             if (_mode != Mode.Running) { return; }
-            SetMode(Mode.Busy, "Останавливаю...", Color.DarkOrange);
+            SetMode(Mode.Busy, "Останавливаю...", Color.Gold);
             Engine engine = _engine;
             InputMonitor monitor = _monitor;
             string[] stuck = await Task.Run(delegate { string[] s = engine.Stop(); monitor.Quit(); return s; });
@@ -700,7 +703,7 @@ namespace VmLootApp
             _pad = null;
             _sources = new PadSource[0];
             foreach (ListViewItem i in _list.Items) { i.SubItems[1].Text = ((Machine)i.Tag).Running ? "запущена" : "выключена"; }
-            SetMode(Mode.Idle, reason, SystemColors.ControlDarkDark);
+            SetMode(Mode.Idle, reason, Skin.Soft);
             Say(stuck.Length == 0
                 ? reason + ". Все клавиши отпущены."
                 : reason + ". Клавиша может оставаться нажатой: " + string.Join(", ", stuck) + ". Нажмите «Отпустить клавишу».");
@@ -717,8 +720,8 @@ namespace VmLootApp
                 : _pad.Found != null ? "Геймпад: " + _pad.Found.Name
                 : "Геймпад на связи, жду нажатия";
             if (pad != _padText) { _padText = pad; _padState.Text = pad; }
-            if (_engine.Active) { SetStatus("Идут нажатия", Color.ForestGreen); }
-            else { SetStatus("Жду кнопку", Color.SteelBlue); }
+            if (_engine.Active) { SetStatus("Идут нажатия", Skin.Money); }
+            else { SetStatus("Жду кнопку", Skin.Cyan); }
         }
 
         private void UpdateRun()
