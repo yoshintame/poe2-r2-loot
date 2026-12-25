@@ -141,7 +141,8 @@ public static class SketchTests
         double charge = 100;
         int rang = 0;
         while (charge > 0) { double next = Power.Drain(charge, 1); if (Alarm.Crossed(charge, next)) { rang++; } charge = next; }
-        Check("half a minute of holding takes one percent", Math.Abs(Power.Drain(100, 30) - 99) < 0.001 ? 1 : 0, true);
+        Check("a full charge lasts eight hours", Power.Drain(100, 8 * 3600) < 0.001 && Math.Abs(Power.Drain(100, 4 * 3600) - 50) < 0.001 ? 1 : 0, true);
+        PinCode();
         Check("four alarms per discharge", rang == 4 ? 1 : 0, true);
         string folder = Path.Combine(Path.GetTempPath(), "alarm-" + Guid.NewGuid());
         Directory.CreateDirectory(folder);
@@ -220,6 +221,22 @@ public static class SketchTests
     }
 
     private static byte[] Encoding(string text) { return System.Text.Encoding.UTF8.GetBytes(text); }
+
+    private static bool Typed(Pin pin, string keys)
+    {
+        bool open = false;
+        foreach (char c in keys) { open = pin.Type(c); }
+        return open;
+    }
+
+    private static void PinCode()
+    {
+        byte[] salt = { 1, 2, 3, 4, 5, 6, 7, 8 };
+        string text = Convert.ToBase64String(salt), hash = Pin.Hash("314159", salt);
+        Check("the right pin opens", Typed(new Pin(text, hash), "314159") && Typed(new Pin(text, hash), "00314159") ? 1 : 0, true);
+        Check("a wrong or broken pin does not", Typed(new Pin(text, hash), "314158") || Typed(new Pin(text, hash), "31415") || Typed(new Pin(text, hash), "314a159") ? 0 : 1, true);
+        Check("the test pin is not the real one", Typed(new Pin(), "314159") || Typed(new Pin(), "123456") || Typed(new Pin(), "000000") ? 0 : 1, true);
+    }
 
     private static void Caterpillar()
     {

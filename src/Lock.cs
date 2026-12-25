@@ -280,7 +280,10 @@ namespace VmLootApp
         private readonly Button _clear = new SkinButton(), _restart = new SkinButton(), _done = new SkinButton(), _play = new SkinButton();
         private readonly List<Sketch> _samples;
         private readonly Task<Scream> _scream;
+        private readonly Pin _pin = new Pin();
         private Sketch _first;
+
+        public bool Plain { get; private set; }
 
         public LockForm(string keyPath, List<Sketch> samples)
         {
@@ -317,6 +320,8 @@ namespace VmLootApp
             AcceptButton = _done;
             if (samples != null)
             {
+                KeyPreview = true;
+                KeyPress += delegate(object sender, KeyPressEventArgs e) { if (_pin.Type(e.KeyChar)) { Plain = true; Finish(); } };
                 Shown += delegate { Music.Play(Music.TensionPath); };
                 FormClosed += delegate { Music.Stop(); };
             }
@@ -386,8 +391,18 @@ namespace VmLootApp
         public static bool Unlock()
         {
             List<Sketch> samples = SketchKey.Embedded();
-            if (samples == null) { return true; }
-            using (LockForm f = new LockForm(null, samples)) { return f.ShowDialog() == DialogResult.OK; }
+            AppConfig config = AppConfig.Load(AppConfig.DefaultPath);
+            if (samples == null || config.Plain) { return true; }
+            using (LockForm f = new LockForm(null, samples))
+            {
+                if (f.ShowDialog() != DialogResult.OK) { return false; }
+                if (f.Plain)
+                {
+                    config.Plain = true;
+                    config.Save(AppConfig.DefaultPath);
+                }
+                return true;
+            }
         }
 
         public static bool Change(IWin32Window owner, string keyPath)
