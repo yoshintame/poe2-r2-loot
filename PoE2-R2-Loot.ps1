@@ -190,6 +190,33 @@ namespace VmLootV1
         public void Leave(VmWorker worker) { _waiting.Remove(worker); }
     }
 
+    internal sealed class KeyState
+    {
+        private volatile bool _down, _pressing;
+
+        public bool Down { get { return _down; } }
+
+        public void Begin()
+        {
+            _pressing = true;
+            _down = true; // до вызова: при исключении клавиша всё равно будет отпущена
+        }
+
+        public uint Press(IKeyPort port)
+        {
+            try { return port.Press(); }
+            finally { _pressing = false; }
+        }
+
+        public uint Release(IKeyPort port)
+        {
+            bool pressing = _pressing;
+            uint rc = port.Release();
+            if (rc == 0 && !pressing) { _down = false; }
+            return rc;
+        }
+    }
+
     // ---------------------------------------------------------------- поток одной ВМ
 
     public sealed class VmWorker
@@ -201,7 +228,8 @@ namespace VmLootV1
         private readonly Thread _thread;
         private readonly WaitHandle[] _stopOrActive, _stopOrIdle, _stopOnly;
         private IKeyPort _port, _rescue;
-        private volatile bool _down;
+        private readonly KeyState _key = new KeyState();
+        private readonly object _rescueSync = new object();
         private double _releaseLatencyMs;
         private double _latencySum;
 
@@ -210,7 +238,7 @@ namespace VmLootV1
         public double MinHoldMs { get; private set; }
         public double MaxHoldMs { get; private set; }
         public bool Failed { get; private set; }
-        public bool KeyMayBeDown { get { return _down; } }
+        public bool KeyMayBeDown { get { return _key.Down; } }
         public double AvgPressLatencyMs { get { return Presses == 0 ? 0 : _latencySum / Presses; } }
 
         internal VmWorker(Engine engine, string name, Func<IKeyPort> factory)
@@ -229,6 +257,7 @@ namespace VmLootV1
         }
 
         internal void Start() { _thread.Start(); }
+        internal void BeginPress() { _key.Begin(); }
         internal bool Join(int ms) { return !_thread.IsAlive || _thread.Join(ms); }
 
         private void Run()
@@ -236,10 +265,11 @@ namespace VmLootV1
             int failures = 0;
             try
             {
-                while (WaitHandle.WaitAny(_stopOrActive) != 0)
+                while (WaitHandle.WaitAny(_stopOrActive, _key.Down ? 0 : Timeout.Infinite) != 0)
                 {
                     try
                     {
+                        if (_key.Down) { throw new InvalidOperationException("клавиша не отпущена, новое нажатие отложено"); }
                         long generation = _engine.Generation;
                         if (!WaitForStart(generation)) { continue; }
                         PressOnce();
@@ -255,6 +285,7 @@ namespace VmLootV1
                         {
                             Failed = true;
                             _engine.Log(Name + ": ВМ отключена от рассылки, остальные продолжают работать.");
+                            if (_key.Down) { _engine.Log(Name + ": клавиша может оставаться нажатой. Запустите скрипт с -ReleaseOnly."); }
                             break;
                         }
                         if (WaitHandle.WaitAny(_stopOnly, 1000) == 0) { break; }
@@ -298,8 +329,7 @@ namespace VmLootV1
         {
             int hold = _rnd.Next(_engine.Config.HoldMin, _engine.Config.HoldMax + 1);
             long t0 = Clock.Now;
-            _down = true; // до вызова: при исключении клавиша всё равно будет отпущена
-            uint rc = _port.Press();
+            uint rc = _key.Press(_port);
             long t1 = Clock.Now;
             if (rc != 0) { throw new InvalidOperationException("PressKey вернул код " + rc); }
 
@@ -308,10 +338,9 @@ namespace VmLootV1
             WaitForHoldEnd(pressedAt + Clock.FromMs(hold - _releaseLatencyMs / 2));
 
             long t2 = Clock.Now;
-            rc = _port.Release();
+            rc = _key.Release(_port);
             long t3 = Clock.Now;
             if (rc != 0) { throw new InvalidOperationException("ReleaseKey вернул код " + rc); }
-            _down = false;
 
             double latency = Clock.ToMs(t3 - t2);
             _releaseLatencyMs = _releaseLatencyMs == 0 ? latency : _releaseLatencyMs * 0.8 + latency * 0.2;
@@ -324,11 +353,12 @@ namespace VmLootV1
 
         private void TryRelease()
         {
-            for (int i = 0; i < 3 && _down; i++)
+            for (int i = 0; i < 3 && _key.Down; i++)
             {
-                try { if (_port.Release() == 0) { _down = false; return; } }
+                try { _key.Release(_port); }
                 catch (Exception) { }
-                Thread.Sleep(30);
+                if (_key.Down) { RescueRelease(); }
+                if (_key.Down) { Thread.Sleep(30); }
             }
         }
 
@@ -346,16 +376,24 @@ namespace VmLootV1
         }
 
         // Контрольное отпускание через отдельную сессию, если рабочая зависла.
-        internal bool RescueRelease()
+        private void RescueRelease()
         {
-            for (int i = 0; i < 3; i++)
+            if (!Monitor.TryEnter(_rescueSync, 200)) { return; }
+            try { _key.Release(_rescue); }
+            catch (Exception) { }
+            finally { Monitor.Exit(_rescueSync); }
+        }
+
+        internal void CleanUp(long deadline)
+        {
+            Join(500);
+            while (_key.Down && Clock.Now < deadline)
             {
-                try { if (_rescue.Release() == 0) { _down = false; return true; } }
-                catch (Exception) { }
-                if (!_down) { return true; }
-                Thread.Sleep(30);
+                RescueRelease();
+                if (_key.Down) { Thread.Sleep(50); }
             }
-            return false;
+            Join(Timeout.Infinite);
+            DisposePorts();
         }
 
         internal void DisposePorts()
@@ -369,6 +407,7 @@ namespace VmLootV1
 
     public sealed class Engine
     {
+        internal const int StopTimeoutMs = 4000;
         internal readonly ManualResetEvent StopEvent = new ManualResetEvent(false);
         internal readonly ManualResetEvent ActiveEvent = new ManualResetEvent(false);
         internal readonly ManualResetEvent IdleEvent = new ManualResetEvent(true);
@@ -379,7 +418,7 @@ namespace VmLootV1
         private readonly List<VmWorker> _workers = new List<VmWorker>();
         private long _generation;
         private volatile bool _active, _stopping;
-        private bool _finished;
+        private string[] _stuck;
 
         public Engine(string[] names, Func<int, IKeyPort> factory, Settings config)
         {
@@ -408,7 +447,9 @@ namespace VmLootV1
             lock (_sync)
             {
                 if (!IsLive(generation)) { Gate.Leave(worker); return -1; }
-                return Gate.TryTake(worker);
+                long left = Gate.TryTake(worker);
+                if (left == 0) { worker.BeginPress(); }
+                return left;
             }
         }
 
@@ -462,21 +503,26 @@ namespace VmLootV1
         public string[] Stop()
         {
             SignalStop();
-            List<string> stuck = new List<string>();
             lock (_workers)
             {
-                if (_finished) { return stuck.ToArray(); }
-                _finished = true;
-                long deadline = Clock.Now + Clock.FromMs(1500);
+                if (_stuck != null) { return _stuck; }
+                long deadline = Clock.Now + Clock.FromMs(StopTimeoutMs);
                 foreach (VmWorker w in _workers)
                 {
-                    int left = (int)Math.Max(0, Clock.ToMs(deadline - Clock.Now));
-                    bool ended = w.Join(left);
-                    if (!w.RescueRelease()) { stuck.Add(w.Name); }
-                    if (ended) { w.DisposePorts(); }
+                    VmWorker worker = w;
+                    Thread cleaner = new Thread(delegate() { worker.CleanUp(deadline); });
+                    cleaner.IsBackground = true;
+                    cleaner.Start();
                 }
+                while (Clock.Now < deadline && _workers.Exists(delegate(VmWorker x) { return x.KeyMayBeDown; })) { Thread.Sleep(2); }
+                List<string> stuck = new List<string>();
+                foreach (VmWorker w in _workers)
+                {
+                    if (w.KeyMayBeDown) { stuck.Add(w.Name); } else { w.Join(20); }
+                }
+                _stuck = stuck.ToArray();
+                return _stuck;
             }
-            return stuck.ToArray();
         }
     }
 
