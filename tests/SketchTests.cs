@@ -141,7 +141,7 @@ public static class SketchTests
         double charge = 100;
         int rang = 0;
         while (charge > 0) { double next = Power.Drain(charge, 1); if (Alarm.Crossed(charge, next)) { rang++; } charge = next; }
-        Check("a full charge lasts three hours", Math.Abs(Power.Drain(100, 3 * 3600)) < 0.001 && Power.Drain(100, 3600) > 66 ? 1 : 0, true);
+        Check("half a minute of holding takes one percent", Math.Abs(Power.Drain(100, 30) - 99) < 0.001 ? 1 : 0, true);
         Check("four alarms per discharge", rang == 4 ? 1 : 0, true);
         string folder = Path.Combine(Path.GetTempPath(), "alarm-" + Guid.NewGuid());
         Directory.CreateDirectory(folder);

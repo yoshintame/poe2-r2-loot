@@ -256,7 +256,6 @@ namespace VmLootApp
 
         private TableLayoutPanel _root;
         private float _headerHeight;
-        private bool _atPlant;
         private Mode _mode = Mode.Idle;
         private Engine _engine;
         private InputMonitor _monitor;
@@ -725,13 +724,11 @@ namespace VmLootApp
         {
             if (_mode != Mode.Idle) { return; }
             Alarm.Stop();
-            _atPlant = true;
             using (PlantForm plant = new PlantForm(_config.Charge))
             {
                 plant.ShowDialog(this);
                 _config.Charge = _battery.Value = plant.Value;
             }
-            _atPlant = false;
             if (_config.Charge > 0) { SetStatus("Остановлено", Skin.Soft); }
             SaveConfig();
         }
@@ -907,9 +904,9 @@ namespace VmLootApp
         {
             double passed = Math.Min(1, _tick.Elapsed.TotalSeconds);
             _tick.Restart();
-            if (!_atPlant) { Spend(passed); }
             if (_mode != Mode.Running) { return; }
             UpdateRun();
+            if (_engine.Active) { Spend(passed); }
             if (_config.Charge <= 0) { StopRun("Кончилось электричество"); return; }
             if (_monitor.Emergency) { StopRun("Аварийная остановка"); return; }
             if (_engine.AllFailed) { StopRun("Все ВМ отключены из-за ошибок"); return; }
