@@ -6,18 +6,21 @@ namespace VmLootApp
 {
     public static class Music
     {
-        public const string Credit = "Музыка: Local Forecast - Elevator, Kevin MacLeod (incompetech.com), CC BY 4.0";
+        public const string Credit = "Музыка: Kevin MacLeod (incompetech.com), Local Forecast - Elevator и Interloper, CC BY 4.0";
 
         [DllImport("winmm.dll", CharSet = CharSet.Unicode)]
         private static extern int mciSendString(string command, string result, int length, System.IntPtr window);
 
-        public static string DefaultPath { get { return Path.Combine(Path.GetDirectoryName(Application.ExecutablePath), "music.mp3"); } }
+        public static string DefaultPath { get { return Beside("music.mp3"); } }
+        public static string TensionPath { get { return Beside("tension.mp3"); } }
+
+        private static string Beside(string name) { return Path.Combine(Path.GetDirectoryName(Application.ExecutablePath), name); }
 
         private static int Send(string command) { return mciSendString(command, null, 0, System.IntPtr.Zero); }
 
         public static string Play(string path)
         {
-            if (!File.Exists(path)) { return "нет файла music.mp3"; }
+            if (!File.Exists(path)) { return "нет файла " + Path.GetFileName(path); }
             Stop();
             int code = Send("open \"" + path + "\" type mpegvideo alias loot");
             if (code == 0)

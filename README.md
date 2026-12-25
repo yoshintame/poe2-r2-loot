@@ -36,8 +36,8 @@ Ctrl+Shift+F11 аварийно останавливает нажатия. Ес�
 
 ## Музыка
 
-"Local Forecast - Elevator" Kevin MacLeod (incompetech.com)
+"Local Forecast - Elevator", "Interloper" Kevin MacLeod (incompetech.com)
 Licensed under Creative Commons: By Attribution 4.0 License
 http://creativecommons.org/licenses/by/4.0/
 
-Файл перекодирован в 128 кбит/с.
+Файлы перекодированы в 128 кбит/с, из "Interloper" взят отрывок и сделан громче.
