@@ -1,0 +1,191 @@
+param([string]$Script, [string]$Assembly)
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version 2.0
+$script:passed = 0
+$script:failed = 0
+
+function Test-Case([string]$Name, [scriptblock]$Body) {
+    try { & $Body; $script:passed++; Write-Host "PASS  $Name" }
+    catch { $script:failed++; Write-Host "FAIL  ${Name}: $($_.Exception.Message)" }
+}
+function Assert-True($Condition, [string]$Text) { if (-not $Condition) { throw $Text } }
+function Assert-Throws([scriptblock]$Body, [string]$Pattern) {
+    try { & $Body | Out-Null } catch { Assert-True ($_.Exception.Message -match $Pattern) "unexpected error: $($_.Exception.Message)"; return }
+    throw "no error, expected: $Pattern"
+}
+
+[void][Reflection.Assembly]::LoadFrom($Assembly)
+$guard = [VmLootV1.CloseGuard].GetField('_handler', [Reflection.BindingFlags]'NonPublic,Static')
+$guard.SetValue($null, [Management.Automation.LanguagePrimitives]::ConvertTo({ param($t) $false }, $guard.FieldType))
+
+$text = [IO.File]::ReadAllText($Script)
+$tokens = $null; $parseErrors = $null
+$ast = [Management.Automation.Language.Parser]::ParseInput($text, [ref]$tokens, [ref]$parseErrors)
+$functions = $ast.FindAll({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] }, $false)
+foreach ($f in $functions) {
+    . ([scriptblock]::Create($f.Extent.Text.Replace('[VmLootV1.Native]::ForegroundProcess()', "'stub'")))
+}
+
+$KeyCode = 0x39; $HoldMinMs = 100; $HoldMaxMs = 200
+$global:answers = New-Object System.Collections.Queue
+$global:output = New-Object System.Collections.ArrayList
+function Read-Host { if ($global:answers.Count -eq 0) { throw 'no more answers' }; $global:answers.Dequeue() }
+function Write-Host($Object, $ForegroundColor) {
+    if ("$Object" -match '^(PASS|FAIL|script:)') { [Console]::WriteLine($Object) } else { [void]$global:output.Add("$Object") }
+}
+function Set-Answers { $global:answers.Clear(); foreach ($a in $args) { $global:answers.Enqueue($a) } }
+function Get-Output { $global:output -join "`n" }
+
+function New-Machine([string]$Name, [bool]$Running = $true) {
+    $id = [guid]::NewGuid().ToString().ToUpperInvariant()
+    [pscustomobject]@{ Name = $Name; Id = $id; Running = $Running; Fake = [FakeHyperV.HostState]::Add($id) }
+}
+$vm1 = New-Machine 'vm1'; $vm2 = New-Machine 'vm2'; $vm3 = New-Machine 'vm3'; $off = New-Machine 'off' $false
+$all = @($vm1, $off, $vm2, $vm3)
+function Join-Name($Items) { @($Items | ForEach-Object { $_.Name }) -join ',' }
+
+Test-Case 'script parses without errors' { Assert-True ($parseErrors.Count -eq 0) ($parseErrors -join '; ') }
+Test-Case 'file has BOM and only CRLF line endings' {
+    $bytes = [IO.File]::ReadAllBytes($Script)
+    Assert-True ($bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF) 'no BOM'
+    Assert-True (-not [regex]::IsMatch($text, "(?<!`r)`n")) 'bare LF found'
+}
+
+Test-Case 'Select-Machine: names in different case give one VM' {
+    Assert-True ((Join-Name (Select-Machine $all 'vm1,VM1' $false)) -eq 'vm1') 'duplicate worker'
+    Assert-True ((Join-Name (Select-Machine $all @('vm2', 'VM1,vm1', 'Vm2') $false)) -eq 'vm2,vm1') 'order or duplicates'
+}
+Test-Case 'Select-Machine: duplicate names count as one VM for -Test' {
+    Assert-True ((Join-Name (Select-Machine $all 'vm1,VM1' $true)) -eq 'vm1') 'rejected'
+    Assert-Throws { Select-Machine $all 'vm1,vm2' $true } 'ровно одну'
+}
+Test-Case 'Select-Machine: menu input 1,01 gives one VM' {
+    Set-Answers '1,01'
+    Assert-True ((Join-Name (Select-Machine $all $null $false)) -eq 'vm1') 'duplicate worker'
+    Set-Answers '2 02,1,002'
+    Assert-True ((Join-Name (Select-Machine $all $null $false)) -eq 'vm2,vm1') 'order or duplicates'
+}
+Test-Case 'Select-Machine: menu for -Test accepts 1,01 and asks again on 1,2' {
+    Set-Answers '1,2' '1,01'
+    Assert-True ((Join-Name (Select-Machine $all $null $true)) -eq 'vm1') 'wrong pick'
+    Assert-True ($global:answers.Count -eq 0) 'first answer was accepted'
+}
+Test-Case 'Select-Machine: unknown and stopped VMs still stop a normal start' {
+    Assert-Throws { Select-Machine $all 'vm1,nope' $false } 'не найдена'
+    Assert-Throws { Select-Machine $all 'vm1,off' $false } 'не запущена'
+}
+
+function Get-CimInstance {
+    foreach ($m in $all) { [pscustomobject]@{ Name = $m.Id; ElementName = $m.Name; EnabledState = $(if ($m.Running) { 2 } else { 3 }) } }
+}
+$patched = $text.Replace("if (`$PSVersionTable.PSEdition -ne 'Desktop') {", 'if ($false) {')
+$patched = [regex]::Replace($patched, '(?m)^\s+\$identity = New-Object .*$', '')
+$patched = $patched.Replace('if (-not $identity.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {', 'if ($false) {')
+$copy = Join-Path ([IO.Path]::GetDirectoryName($Assembly)) 'patched.ps1'
+[IO.File]::WriteAllText($copy, $patched, (New-Object Text.UTF8Encoding($true)))
+
+function Invoke-Release([string]$Names, [scriptblock]$Setup) {
+    foreach ($m in $all) {
+        $m.Fake.Releases = 0; $m.Fake.ReleaseCode = 0; $m.Fake.Down = $true
+        $m.Fake.NoKeyboard = $false; $m.Fake.ReleaseThrows = $false
+    }
+    if ($Setup) { & $Setup }
+    $global:output.Clear()
+    $global:LASTEXITCODE = 0
+    if ($Names) { & $copy -ReleaseOnly -VMName $Names | Out-Null } else { & $copy -ReleaseOnly | Out-Null }
+    $LASTEXITCODE
+}
+
+Test-Case '-ReleaseOnly: all released, exit 0' {
+    $code = Invoke-Release 'vm1,vm2,VM1' {}
+    Assert-True ($code -eq 0) "exit $code"
+    Assert-True ($vm1.Fake.Releases -eq 1 -and $vm2.Fake.Releases -eq 1 -and $vm3.Fake.Releases -eq 0) 'wrong targets'
+}
+Test-Case '-ReleaseOnly: stopped VM is reported and skipped, exit 0' {
+    $code = Invoke-Release 'off,vm1' {}
+    Assert-True ($vm1.Fake.Releases -eq 1 -and $off.Fake.Releases -eq 0) 'vm1 was not released'
+    Assert-True ($code -eq 0) "exit $code"
+    Assert-True ((Get-Output) -match 'off: ВМ не запущена') 'not reported'
+}
+Test-Case '-ReleaseOnly: unknown name does not block the others, exit 1' {
+    $code = Invoke-Release 'nope,vm1' {}
+    Assert-True ($vm1.Fake.Releases -eq 1) 'vm1 was not released'
+    Assert-True ($code -eq 1) "exit $code"
+    Assert-True ((Get-Output) -match 'не найдены: nope') 'not reported'
+}
+Test-Case '-ReleaseOnly: keyboard query failure does not block the others, exit 1' {
+    $code = Invoke-Release 'vm1,vm2,vm3' { $vm1.Fake.NoKeyboard = $true; $vm2.Fake.ReleaseThrows = $true }
+    Assert-True ($vm3.Fake.Releases -eq 1) 'vm3 was not released'
+    Assert-True ($code -eq 1) "exit $code"
+    Assert-True ((Get-Output) -match 'Не подтверждено отпускание клавиши: vm1, vm2\.') 'failures are not listed'
+}
+Test-Case '-ReleaseOnly: nonzero ReleaseKey code gives exit 1' {
+    $code = Invoke-Release 'vm1,vm2' { $vm1.Fake.ReleaseCode = 32775 }
+    Assert-True ($code -eq 1) "exit $code"
+    Assert-True ($vm2.Fake.Releases -eq 1) 'vm2 was not released'
+    Assert-True ((Get-Output) -match 'vm1: .*32775') 'code is not shown'
+}
+Test-Case '-ReleaseOnly: menu selection works' {
+    Set-Answers '1,01,3'
+    $code = Invoke-Release '' {}
+    Assert-True ($code -eq 0) "exit $code"
+    Assert-True ($vm1.Fake.Releases -eq 1 -and $vm2.Fake.Releases -eq 0 -and $vm3.Fake.Releases -eq 1) 'wrong targets'
+}
+
+function New-Monitor([int]$EmergencyAfterMs = -1) {
+    $m = [pscustomobject]@{ Clock = [Diagnostics.Stopwatch]::StartNew(); After = $EmergencyAfterMs }
+    $m | Add-Member ScriptProperty Emergency { $this.After -ge 0 -and $this.Clock.ElapsedMilliseconds -ge $this.After }
+    $m
+}
+function Reset-Vm($Machine) {
+    $f = $Machine.Fake
+    $f.Down = $false; $f.Presses = 0; $f.Releases = 0; $f.ReleaseCode = 0; $f.StateCode = 0; $f.NoKeyState = $false; $f.NoKeyboard = $false; $f.ReleaseThrows = $false
+}
+
+Test-Case '-Test: five confirmed presses' {
+    Reset-Vm $vm1
+    Set-Answers '' 'д'
+    Test-KeyboardApi $vm1 (New-Monitor)
+    Assert-True ($vm1.Fake.Presses -eq 5 -and -not $vm1.Fake.Down) "presses $($vm1.Fake.Presses)"
+}
+Test-Case '-Test: emergency stop ends the hold at once' {
+    Reset-Vm $vm1
+    Set-Answers ''
+    $HoldMinMs = 2000; $HoldMaxMs = 2000
+    $sw = [Diagnostics.Stopwatch]::StartNew()
+    Assert-Throws { Test-KeyboardApi $vm1 (New-Monitor 300) } 'Аварийная остановка'
+    Assert-True ($sw.ElapsedMilliseconds -lt 700) "took $($sw.ElapsedMilliseconds) ms"
+    Assert-True ($vm1.Fake.Presses -eq 1 -and -not $vm1.Fake.Down) 'key stayed down'
+}
+Test-Case '-Test: missing keyState is not a confirmation' {
+    Reset-Vm $vm1
+    $vm1.Fake.NoKeyState = $true
+    Set-Answers '' 'д'
+    Assert-Throws { Test-KeyboardApi $vm1 (New-Monitor) } 'keyState'
+    Assert-True (-not $vm1.Fake.Down) 'key stayed down'
+}
+
+function New-Pad([string]$Name, [bool]$Sony, [int]$PressAfterMs) {
+    $p = [pscustomobject]@{ Name = $Name; IsPhysicalSony = $Sony; PressAfter = $PressAfterMs }
+    $p | Add-Member ScriptMethod ReadR2 {
+        $t = $script:padClock.ElapsedMilliseconds - 1100
+        if ($t -ge $this.PressAfter -and $t -lt 2500) { 255 } else { 0 }
+    }
+    $p
+}
+function Get-Pick($Pads) {
+    Set-Answers ''
+    $script:padClock = [Diagnostics.Stopwatch]::StartNew()
+    (Invoke-R2Calibration $Pads (New-Monitor)).Pad.Name
+}
+Test-Case 'calibration: Sony pad wins when the emulated pad reports first' {
+    $pick = Get-Pick @((New-Pad 'xbox' $false 100), (New-Pad 'sony' $true 180))
+    Assert-True ($pick -eq 'sony') "picked $pick"
+}
+Test-Case 'calibration: Xbox pad is used when Sony stays idle' {
+    $pick = Get-Pick @((New-Pad 'xbox' $false 100), (New-Pad 'sony' $true 100000))
+    Assert-True ($pick -eq 'xbox') "picked $pick"
+}
+
+Write-Host "script: $script:passed passed, $script:failed failed"
+if ($script:failed -gt 0) { exit 1 }
