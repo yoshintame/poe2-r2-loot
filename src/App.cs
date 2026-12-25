@@ -237,7 +237,7 @@ namespace VmLootApp
         private readonly AppConfig _config;
         private readonly ListView _list = new ListView();
         private readonly Button _refresh = new Button(), _check = new Button(), _release = new Button();
-        private readonly Button _bindPad = new Button(), _bindKey = new Button(), _start = new Button();
+        private readonly Button _bindPad = new Button(), _bindKey = new Button(), _start = new Button(), _stop = new Button(), _changeKey = new Button();
         private readonly Label _padName = new Label(), _keyName = new Label(), _status = new Label(), _padState = new Label();
         private readonly TextBox _log = new TextBox();
         private readonly NumericUpDown[] _numbers = new NumericUpDown[6];
@@ -292,12 +292,17 @@ namespace VmLootApp
             _log.BackColor = SystemColors.Window;
             _log.Dock = DockStyle.Fill;
             AddRow(root, _log, new RowStyle(SizeType.Percent, 40));
+            Setup(_changeKey, "Сменить рисунок", delegate { if (LockForm.Change(this, SketchKey.DefaultPath)) { Say("Секретный рисунок изменён."); } });
+            _editable.Add(_changeKey);
+            FlowLayoutPanel bottom = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false };
             Label warning = new Label
             {
-                AutoSize = true, Dock = DockStyle.Fill, ForeColor = SystemColors.GrayText, Padding = new Padding(0, 6, 0, 0),
+                AutoSize = true, Anchor = AnchorStyles.Left, ForeColor = SystemColors.GrayText, Margin = new Padding(8, 10, 0, 0),
                 Text = "Нарушает правила Path of Exile 2: аккаунты могут заблокировать."
             };
-            AddRow(root, warning, new RowStyle(SizeType.Absolute, 28));
+            bottom.Controls.Add(_changeKey);
+            bottom.Controls.Add(warning);
+            AddRow(root, bottom, new RowStyle(SizeType.Absolute, 44));
         }
 
         private static void AddRow(TableLayoutPanel panel, Control control, RowStyle style)
@@ -420,10 +425,8 @@ namespace VmLootApp
 
         private Control RunPanel()
         {
-            Setup(_start, "Старт", delegate { if (_mode == Mode.Running) { StopRun("Остановлено"); } else { StartRun(); } });
-            _start.AutoSize = false;
-            _start.Size = new Size(150, 48);
-            _start.Font = new Font(Font.FontFamily, 13f, FontStyle.Bold);
+            BigButton(_start, "Старт", delegate { StartRun(); });
+            BigButton(_stop, "Стоп", delegate { StopRun("Остановлено"); });
             _status.AutoSize = true;
             _status.Font = new Font(Font.FontFamily, 13f, FontStyle.Bold);
             _padState.AutoSize = true;
@@ -433,16 +436,33 @@ namespace VmLootApp
             texts.Controls.Add(_padState);
             FlowLayoutPanel panel = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = false, Padding = new Padding(0, 6, 0, 6) };
             panel.Controls.Add(_start);
+            panel.Controls.Add(_stop);
             panel.Controls.Add(texts);
             return panel;
+        }
+
+        private void BigButton(Button b, string text, EventHandler click)
+        {
+            Setup(b, text, click);
+            b.AutoSize = false;
+            b.Size = new Size(112, 48);
+            b.Font = new Font(Font.FontFamily, 13f, FontStyle.Bold);
+            b.FlatStyle = FlatStyle.Flat;
+        }
+
+        private static void Colorize(Button b, bool enabled, Color color)
+        {
+            b.Enabled = enabled;
+            b.BackColor = enabled ? color : SystemColors.Control;
+            b.ForeColor = enabled ? Color.White : SystemColors.GrayText;
         }
 
         private void SetMode(Mode mode, string status, Color color)
         {
             _mode = mode;
             foreach (Control c in _editable) { c.Enabled = mode == Mode.Idle; }
-            _start.Enabled = mode != Mode.Busy;
-            _start.Text = mode == Mode.Running ? "Стоп" : "Старт";
+            Colorize(_start, mode == Mode.Idle, Color.FromArgb(76, 160, 80));
+            Colorize(_stop, mode == Mode.Running, Color.FromArgb(214, 52, 46));
             SetStatus(status, color);
             _padState.Text = mode == Mode.Running
                 ? "Ctrl+Shift+F11: аварийная остановка"
@@ -761,6 +781,7 @@ namespace VmLootApp
                 if (!first) { MessageBox.Show("Программа уже запущена.", "PoE2 VM Loot"); return; }
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
+                if (!LockForm.Unlock(SketchKey.DefaultPath)) { return; }
                 MainForm form = new MainForm(AppConfig.DefaultPath);
                 Application.ThreadException += delegate(object sender, ThreadExceptionEventArgs e)
                 {

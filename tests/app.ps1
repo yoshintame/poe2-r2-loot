@@ -1,0 +1,37 @@
+param([string]$Exe, [string]$Out)
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+$assembly = [Reflection.Assembly]::LoadFrom($Exe)
+$temp = Join-Path $env:TEMP ([guid]::NewGuid())
+
+function Save-Form($Form, [string]$Name, [int]$Seconds) {
+    $Form.Show()
+    $end = (Get-Date).AddSeconds($Seconds)
+    while ((Get-Date) -lt $end) { [Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 20 }
+    $bitmap = New-Object Drawing.Bitmap $Form.Width, $Form.Height
+    $Form.DrawToBitmap($bitmap, (New-Object Drawing.Rectangle 0, 0, $Form.Width, $Form.Height))
+    $bitmap.Save((Join-Path $Out "$Name.png"))
+}
+
+$sketch = [VmLootApp.Sketch]::Parse('0,100 0,250 200,250 200,100 0,100|0,100 100,0 200,100')
+$other = [VmLootApp.Sketch]::Parse('100,0 160,190 0,70 200,70 40,190 100,0')
+$key = "$temp\key.bin"
+[VmLootApp.SketchKey]::Save($key, [VmLootApp.Sketch[]]@($sketch))
+$samples = [VmLootApp.SketchKey]::Load($key)
+if ([VmLootApp.SketchKey]::Match($samples, $sketch) -lt 0.9) { throw 'The right drawing is rejected.' }
+if ([VmLootApp.SketchKey]::Match($samples, $other) -ge 0.9) { throw 'A wrong drawing is accepted.' }
+
+$lock = New-Object VmLootApp.LockForm($key, $samples)
+Save-Form $lock 'lock' 1
+$scream = New-Object VmLootApp.Scream(, [Drawing.Rectangle[]]@([Windows.Forms.Screen]::PrimaryScreen.Bounds))
+$watch = [Diagnostics.Stopwatch]::StartNew()
+$scream.Play($lock)
+if ($watch.Elapsed.TotalSeconds -lt 2 -or $watch.Elapsed.TotalSeconds -gt 8) { throw "The scream took $($watch.Elapsed.TotalSeconds) s." }
+$lock.Close()
+
+$main = New-Object VmLootApp.MainForm("$temp\settings.xml")
+Save-Form $main 'main' 3
+$main.Close()
+if (-not (Test-Path "$temp\settings.xml")) { throw 'Settings were not saved.' }
+Remove-Item $temp -Recurse
+Write-Host 'app: all checks passed'
