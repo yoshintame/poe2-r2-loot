@@ -1,7 +1,8 @@
 ﻿#Requires -Version 5.1
 <#
 .SYNOPSIS
-    Пока удерживается R2 на геймпаде основного ПК, повторно нажимает клавишу 9 в выбранных ВМ Hyper-V.
+    Пока удерживается выбранная кнопка на геймпаде основного ПК (по умолчанию стрелка вверх на крестовине),
+    повторно нажимает клавишу 9 в выбранных ВМ Hyper-V.
 
 .DESCRIPTION
     Ввод идёт через WMI/CIM: root\virtualization\v2, класс Msvm_Keyboard, методы PressKey и ReleaseKey.
@@ -13,24 +14,36 @@
 
 .PARAMETER VMName
     Имена ВМ через запятую. Без параметра скрипт покажет список и спросит.
+.PARAMETER Button
+    Кнопка геймпада, которую надо удерживать: DPadUp (по умолчанию, стрелка вверх), DPadDown, DPadLeft, DPadRight,
+    A, B, X, Y, LB, RB, LS, RS, Back, Start или R2. На основном ПК кнопка сохраняет свою обычную функцию.
+    Крестовина читается в режимах геймпада XInput и DInput, остальные кнопки только в XInput.
+    R2 читается также напрямую с DualShock 4 и DualSense.
 .PARAMETER Test
-    Проверка на одной ВМ: 5 нажатий через API, затем работа от R2 только с этой ВМ.
+    Проверка на одной ВМ: 5 нажатий через API, затем работа от кнопки геймпада только с этой ВМ.
+.PARAMETER PadTest
+    Проверка геймпада: 30 секунд показывает, что видит скрипт и какое окно активно. ВМ не нужны, нажатий нет.
 .PARAMETER ListVM
     Показать ВМ и выйти.
 .PARAMETER ReleaseOnly
     Только отпустить клавишу в выбранных ВМ и выйти (если процесс был убит через Диспетчер задач).
 .PARAMETER CutHoldOnRelease
-    При отпускании R2 сразу отпускать и уже нажатую клавишу. По умолчанию она додерживается (не дольше HoldMaxMs).
+    При отпускании кнопки геймпада сразу отпускать и уже нажатую клавишу. По умолчанию она додерживается (не дольше HoldMaxMs).
 
 .EXAMPLE
     powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\PoE2-R2-Loot.ps1 -Test
 .EXAMPLE
     powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\PoE2-R2-Loot.ps1 -VMName "VM1,VM2,VM3"
+.EXAMPLE
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\PoE2-R2-Loot.ps1 -VMName "VM1,VM2,VM3" -Button R2
 #>
 [CmdletBinding()]
 param(
     [string[]]$VMName,
+    [ValidateSet('DPadUp', 'DPadDown', 'DPadLeft', 'DPadRight', 'A', 'B', 'X', 'Y', 'LB', 'RB', 'LS', 'RS', 'Back', 'Start', 'R2')]
+    [string]$Button = 'DPadUp',
     [switch]$Test,
+    [switch]$PadTest,
     [switch]$ListVM,
     [switch]$ReleaseOnly,
     [switch]$CutHoldOnRelease,
@@ -133,8 +146,11 @@ namespace VmLootV1
         {
             using (CimMethodResult r = _session.InvokeMethod(Ns, _keyboard, "IsKeyPressed", _args, _options))
             {
+                uint rc = Convert.ToUInt32(r.ReturnValue.Value);
+                if (rc != 0) { throw new InvalidOperationException("IsKeyPressed вернул код " + rc); }
                 CimMethodParameter p = r.OutParameters["keyState"];
-                return p != null && p.Value != null && Convert.ToBoolean(p.Value);
+                if (p == null || p.Value == null) { throw new InvalidOperationException("IsKeyPressed не вернул keyState, состояние клавиши неизвестно"); }
+                return Convert.ToBoolean(p.Value);
             }
         }
 
@@ -164,43 +180,100 @@ namespace VmLootV1
         public static double ToMs(long ticks) { return ticks * 1000.0 / Stopwatch.Frequency; }
     }
 
-    // Раздаёт моменты отправки, чтобы старты на разных ВМ отстояли на 25-40 мс.
+    // Разрешает старт в момент отправки, чтобы старты на разных ВМ отстояли на 25-40 мс.
     // Блокировка держится только на время расчёта, поэтому медленная ВМ не тормозит остальные.
     internal sealed class StaggerGate
     {
-        private readonly object _sync = new object();
+        private const double TurnMs = 5;
         private readonly Random _rnd = new Random(Guid.NewGuid().GetHashCode());
         private readonly int _min, _max;
-        private long _lastSlot, _lastSent, _generation = -1;
-        private bool _any;
+        private readonly List<VmWorker> _waiting = new List<VmWorker>();
+        private long _next;
 
         public StaggerGate(int min, int max) { _min = min; _max = max; }
 
-        public long Reserve(long generation)
+        public long TryTake(VmWorker worker)
+        {
+            if (!_waiting.Contains(worker)) { _waiting.Add(worker); }
+            long now = Clock.Now;
+            if (now < _next) { return _next - now; }
+            if (now < _next + Clock.FromMs(TurnMs * _waiting.IndexOf(worker))) { return 1; }
+            _waiting.Remove(worker);
+            _next = now + Clock.FromMs(_min + _rnd.NextDouble() * (_max - _min));
+            return 0;
+        }
+
+        public void Leave(VmWorker worker) { _waiting.Remove(worker); }
+    }
+
+    internal sealed class KeyState
+    {
+        private volatile bool _down, _pressing;
+
+        public bool Down { get { return _down; } }
+
+        public void Begin()
+        {
+            _pressing = true;
+            _down = true; // до вызова: при исключении клавиша всё равно будет отпущена
+        }
+
+        public uint Press(IKeyPort port)
+        {
+            try { return port.Press(); }
+            finally { _pressing = false; }
+        }
+
+        public uint Release(IKeyPort port)
+        {
+            bool pressing = _pressing;
+            uint rc = port.Release();
+            if (rc == 0 && !pressing) { _down = false; }
+            return rc;
+        }
+    }
+
+    public sealed class GuardedKeyPort : IKeyPort
+    {
+        private readonly IKeyPort _port;
+        private readonly KeyState _key = new KeyState();
+        private readonly object _sync = new object();
+        private bool _closing;
+
+        public GuardedKeyPort(IKeyPort port) { _port = port; }
+
+        public uint Press()
         {
             lock (_sync)
             {
-                if (generation != _generation)
-                {
-                    // Новое нажатие R2: неиспользованные места прошлого удержания забываются.
-                    _generation = generation;
-                    _lastSlot = _lastSent;
-                }
-                long now = Clock.Now;
-                long slot = now;
-                if (_any)
-                {
-                    slot = Math.Max(now, _lastSlot + Clock.FromMs(_min + _rnd.NextDouble() * (_max - _min)));
-                }
-                _any = true;
-                _lastSlot = slot;
-                return slot;
+                if (_closing) { throw new InvalidOperationException("Окно консоли закрывается."); }
+                _key.Begin();
             }
+            return _key.Press(_port);
         }
 
-        public void Sent(long when)
+        public uint Release() { return _key.Release(_port); }
+        public bool IsPressed() { return _port.IsPressed(); }
+
+        public void Dispose()
         {
-            lock (_sync) { if (when > _lastSent) { _lastSent = when; } }
+            lock (_sync) { if (_key.Down) { return; } }
+            _port.Dispose();
+        }
+
+        internal void Close()
+        {
+            long deadline = Clock.Now + Clock.FromMs(Engine.StopTimeoutMs);
+            lock (_sync)
+            {
+                _closing = true;
+                while (_key.Down && Clock.Now < deadline)
+                {
+                    try { Release(); }
+                    catch (Exception) { }
+                    if (_key.Down) { Thread.Sleep(20); }
+                }
+            }
         }
     }
 
@@ -215,7 +288,8 @@ namespace VmLootV1
         private readonly Thread _thread;
         private readonly WaitHandle[] _stopOrActive, _stopOrIdle, _stopOnly;
         private IKeyPort _port, _rescue;
-        private volatile bool _down;
+        private readonly KeyState _key = new KeyState();
+        private readonly object _rescueSync = new object();
         private double _releaseLatencyMs;
         private double _latencySum;
 
@@ -224,7 +298,7 @@ namespace VmLootV1
         public double MinHoldMs { get; private set; }
         public double MaxHoldMs { get; private set; }
         public bool Failed { get; private set; }
-        public bool KeyMayBeDown { get { return _down; } }
+        public bool KeyMayBeDown { get { return _key.Down; } }
         public double AvgPressLatencyMs { get { return Presses == 0 ? 0 : _latencySum / Presses; } }
 
         internal VmWorker(Engine engine, string name, Func<IKeyPort> factory)
@@ -236,13 +310,15 @@ namespace VmLootV1
             _stopOrIdle = new WaitHandle[] { engine.StopEvent, engine.IdleEvent };
             _stopOnly = new WaitHandle[] { engine.StopEvent };
             _port = factory();
-            _rescue = factory();
+            try { _rescue = factory(); }
+            catch { _port.Dispose(); throw; }
             _thread = new Thread(Run);
             _thread.IsBackground = true;
             _thread.Name = "VM " + name;
         }
 
         internal void Start() { _thread.Start(); }
+        internal void BeginPress() { _key.Begin(); }
         internal bool Join(int ms) { return !_thread.IsAlive || _thread.Join(ms); }
 
         private void Run()
@@ -250,13 +326,13 @@ namespace VmLootV1
             int failures = 0;
             try
             {
-                while (WaitHandle.WaitAny(_stopOrActive) != 0)
+                while (WaitHandle.WaitAny(_stopOrActive, _key.Down ? 0 : Timeout.Infinite) != 0)
                 {
                     try
                     {
+                        if (_key.Down) { throw new InvalidOperationException("клавиша не отпущена, новое нажатие отложено"); }
                         long generation = _engine.Generation;
-                        long slot = _engine.Gate.Reserve(generation);
-                        if (!WaitForSlot(slot, generation)) { continue; }
+                        if (!WaitForStart(generation)) { continue; }
                         PressOnce();
                         failures = 0;
                         if (WaitHandle.WaitAny(_stopOnly, _rnd.Next(_engine.Config.GapMin, _engine.Config.GapMax + 1)) == 0) { break; }
@@ -270,6 +346,7 @@ namespace VmLootV1
                         {
                             Failed = true;
                             _engine.Log(Name + ": ВМ отключена от рассылки, остальные продолжают работать.");
+                            if (_key.Down) { _engine.Log(Name + ": клавиша может оставаться нажатой. Запустите скрипт с -ReleaseOnly."); }
                             break;
                         }
                         if (WaitHandle.WaitAny(_stopOnly, 1000) == 0) { break; }
@@ -283,18 +360,15 @@ namespace VmLootV1
             }
         }
 
-        // false: R2 отпущена или остановка, это нажатие отменяется, а не откладывается.
-        private bool WaitForSlot(long slot, long generation)
+        // false: кнопка геймпада отпущена или остановка, это нажатие отменяется, а не откладывается.
+        private bool WaitForStart(long generation)
         {
             while (true)
             {
-                if (!_engine.IsLive(generation)) { return false; }
-                double left = Clock.ToMs(slot - Clock.Now);
-                if (left <= 0) { return true; }
-                if (left > 2.5)
-                {
-                    if (WaitHandle.WaitAny(_stopOrIdle, (int)(left - 1.5)) != WaitHandle.WaitTimeout) { return false; }
-                }
+                long ticks = _engine.TryStart(this, generation);
+                if (ticks <= 0) { return ticks == 0; }
+                double left = Clock.ToMs(ticks);
+                if (left > 2.5) { WaitHandle.WaitAny(_stopOrIdle, (int)(left - 1.5)); }
                 else { Thread.SpinWait(50); }
             }
         }
@@ -316,9 +390,7 @@ namespace VmLootV1
         {
             int hold = _rnd.Next(_engine.Config.HoldMin, _engine.Config.HoldMax + 1);
             long t0 = Clock.Now;
-            _engine.Gate.Sent(t0);
-            _down = true; // до вызова: при исключении клавиша всё равно будет отпущена
-            uint rc = _port.Press();
+            uint rc = _key.Press(_port);
             long t1 = Clock.Now;
             if (rc != 0) { throw new InvalidOperationException("PressKey вернул код " + rc); }
 
@@ -327,10 +399,9 @@ namespace VmLootV1
             WaitForHoldEnd(pressedAt + Clock.FromMs(hold - _releaseLatencyMs / 2));
 
             long t2 = Clock.Now;
-            rc = _port.Release();
+            rc = _key.Release(_port);
             long t3 = Clock.Now;
             if (rc != 0) { throw new InvalidOperationException("ReleaseKey вернул код " + rc); }
-            _down = false;
 
             double latency = Clock.ToMs(t3 - t2);
             _releaseLatencyMs = _releaseLatencyMs == 0 ? latency : _releaseLatencyMs * 0.8 + latency * 0.2;
@@ -343,11 +414,12 @@ namespace VmLootV1
 
         private void TryRelease()
         {
-            for (int i = 0; i < 3 && _down; i++)
+            for (int i = 0; i < 3 && _key.Down; i++)
             {
-                try { if (_port.Release() == 0) { _down = false; return; } }
+                try { _key.Release(_port); }
                 catch (Exception) { }
-                Thread.Sleep(30);
+                if (_key.Down) { RescueRelease(); }
+                if (_key.Down) { Thread.Sleep(30); }
             }
         }
 
@@ -365,16 +437,24 @@ namespace VmLootV1
         }
 
         // Контрольное отпускание через отдельную сессию, если рабочая зависла.
-        internal bool RescueRelease()
+        private void RescueRelease()
         {
-            for (int i = 0; i < 3; i++)
+            if (!Monitor.TryEnter(_rescueSync, 200)) { return; }
+            try { _key.Release(_rescue); }
+            catch (Exception) { }
+            finally { Monitor.Exit(_rescueSync); }
+        }
+
+        internal void CleanUp(long deadline)
+        {
+            Join(500);
+            while (_key.Down && Clock.Now < deadline)
             {
-                try { if (_rescue.Release() == 0) { _down = false; return true; } }
-                catch (Exception) { }
-                if (!_down) { return true; }
-                Thread.Sleep(30);
+                RescueRelease();
+                if (_key.Down) { Thread.Sleep(50); }
             }
-            return false;
+            Join(Timeout.Infinite);
+            DisposePorts();
         }
 
         internal void DisposePorts()
@@ -388,6 +468,7 @@ namespace VmLootV1
 
     public sealed class Engine
     {
+        internal const int StopTimeoutMs = 4000;
         internal readonly ManualResetEvent StopEvent = new ManualResetEvent(false);
         internal readonly ManualResetEvent ActiveEvent = new ManualResetEvent(false);
         internal readonly ManualResetEvent IdleEvent = new ManualResetEvent(true);
@@ -398,7 +479,7 @@ namespace VmLootV1
         private readonly List<VmWorker> _workers = new List<VmWorker>();
         private long _generation;
         private volatile bool _active, _stopping;
-        private bool _finished;
+        private string[] _stuck;
 
         public Engine(string[] names, Func<int, IKeyPort> factory, Settings config)
         {
@@ -407,7 +488,12 @@ namespace VmLootV1
             for (int i = 0; i < names.Length; i++)
             {
                 int index = i;
-                _workers.Add(new VmWorker(this, names[i], delegate { return factory(index); }));
+                try { _workers.Add(new VmWorker(this, names[i], delegate { return factory(index); })); }
+                catch
+                {
+                    foreach (VmWorker w in _workers) { w.DisposePorts(); }
+                    throw;
+                }
             }
         }
 
@@ -420,7 +506,18 @@ namespace VmLootV1
         public bool Active { get { return _active; } }
         public bool Stopping { get { return _stopping; } }
         internal long Generation { get { return Interlocked.Read(ref _generation); } }
-        internal bool IsLive(long generation) { return _active && !_stopping && Generation == generation; }
+        private bool IsLive(long generation) { return _active && !_stopping && Generation == generation; }
+
+        internal long TryStart(VmWorker worker, long generation)
+        {
+            lock (_sync)
+            {
+                if (!IsLive(generation)) { Gate.Leave(worker); return -1; }
+                long left = Gate.TryTake(worker);
+                if (left == 0) { worker.BeginPress(); }
+                return left;
+            }
+        }
 
         public bool AllFailed
         {
@@ -460,8 +557,11 @@ namespace VmLootV1
         // Мгновенный сигнал: потоки сами отпускают клавиши. Вызывается из потока горячей клавиши.
         public void SignalStop()
         {
-            _stopping = true;
-            SetActive(false);
+            lock (_sync)
+            {
+                _stopping = true;
+                SetActive(false);
+            }
             StopEvent.Set();
         }
 
@@ -469,31 +569,46 @@ namespace VmLootV1
         public string[] Stop()
         {
             SignalStop();
-            List<string> stuck = new List<string>();
             lock (_workers)
             {
-                if (_finished) { return stuck.ToArray(); }
-                _finished = true;
-                long deadline = Clock.Now + Clock.FromMs(1500);
+                if (_stuck != null) { return _stuck; }
+                long deadline = Clock.Now + Clock.FromMs(StopTimeoutMs);
                 foreach (VmWorker w in _workers)
                 {
-                    int left = (int)Math.Max(0, Clock.ToMs(deadline - Clock.Now));
-                    bool ended = w.Join(left);
-                    if (!w.RescueRelease()) { stuck.Add(w.Name); }
-                    if (ended) { w.DisposePorts(); }
+                    VmWorker worker = w;
+                    Thread cleaner = new Thread(delegate() { worker.CleanUp(deadline); });
+                    cleaner.IsBackground = true;
+                    cleaner.Start();
                 }
+                while (Clock.Now < deadline && _workers.Exists(delegate(VmWorker x) { return x.KeyMayBeDown; })) { Thread.Sleep(2); }
+                List<string> stuck = new List<string>();
+                foreach (VmWorker w in _workers)
+                {
+                    if (w.KeyMayBeDown) { stuck.Add(w.Name); } else { w.Join(20); }
+                }
+                _stuck = stuck.ToArray();
+                return _stuck;
             }
-            return stuck.ToArray();
         }
     }
 
     // ---------------------------------------------------------------- геймпады (только чтение)
 
+    public enum PadButton
+    {
+        R2 = 0,
+        DPadUp = 0x0001, DPadDown = 0x0002, DPadLeft = 0x0004, DPadRight = 0x0008,
+        Start = 0x0010, Back = 0x0020, LS = 0x0040, RS = 0x0080, LB = 0x0100, RB = 0x0200,
+        A = 0x1000, B = 0x2000, X = 0x4000, Y = 0x8000
+    }
+
     public abstract class PadSource : IDisposable
     {
         public string Name { get; protected set; }
         public bool IsPhysicalSony { get; protected set; }
-        public abstract int ReadR2(); // 0..255, -1 = нет связи
+        public bool IsFallback { get; protected set; }
+        public abstract int Read(); // 0..255, -1 = нет связи
+        public virtual string Raw() { return null; }
         public virtual void Dispose() { }
     }
 
@@ -512,22 +627,141 @@ namespace VmLootV1
         private static extern uint XInputGetState(uint index, out State state);
 
         private readonly uint _index;
+        private readonly PadButton _button;
         private long _retryAt;
 
-        public XInputPad(uint index)
+        public XInputPad(uint index, PadButton button)
         {
             _index = index;
+            _button = button;
             Name = "Xbox/XInput, слот " + (index + 1);
         }
 
-        public override int ReadR2()
+        public static int Decode(PadButton button, ushort buttons, byte rightTrigger)
+        {
+            if (button == PadButton.R2) { return rightTrigger; }
+            return (buttons & (int)button) != 0 ? 255 : 0;
+        }
+
+        public override int Read()
         {
             // Опрос пустого слота дорогой, поэтому не чаще двух раз в секунду.
             if (_retryAt != 0 && Clock.Now < _retryAt) { return -1; }
             State s;
-            if (XInputGetState(_index, out s) == 0) { _retryAt = 0; return s.RightTrigger; }
+            if (XInputGetState(_index, out s) == 0) { _retryAt = 0; return Decode(_button, s.Buttons, s.RightTrigger); }
             _retryAt = Clock.Now + Clock.FromMs(500);
             return -1;
+        }
+
+        public override string Raw()
+        {
+            State s;
+            if (XInputGetState(_index, out s) != 0) { return null; }
+            return "кнопки 0x" + s.Buttons.ToString("X4") + ", RT " + s.RightTrigger;
+        }
+    }
+
+    public sealed class PovPad : PadSource
+    {
+        [StructLayout(LayoutKind.Sequential)]
+        private struct JoyInfo
+        {
+            public uint Size, Flags, X, Y, Z, R, U, V, Buttons, ButtonNumber, Pov, Reserved1, Reserved2;
+        }
+
+        [DllImport("winmm.dll")]
+        private static extern uint joyGetPosEx(uint id, ref JoyInfo info);
+
+        private readonly uint _id;
+        private readonly PadButton _button;
+        private long _retryAt;
+
+        public PovPad(uint id, PadButton button)
+        {
+            _id = id;
+            _button = button;
+            IsFallback = true;
+            Name = "DInput/winmm, устройство " + (id + 1);
+        }
+
+        private static int Angle(PadButton button)
+        {
+            switch (button)
+            {
+                case PadButton.DPadUp: return 0;
+                case PadButton.DPadRight: return 9000;
+                case PadButton.DPadDown: return 18000;
+                case PadButton.DPadLeft: return 27000;
+                default: return -1;
+            }
+        }
+
+        public static bool Supports(PadButton button) { return Angle(button) >= 0; }
+
+        public static int Decode(PadButton button, uint pov)
+        {
+            if (!Supports(button) || pov >= 36000) { return 0; }
+            int distance = Math.Abs((int)pov - Angle(button));
+            return Math.Min(distance, 36000 - distance) <= 4500 ? 255 : 0;
+        }
+
+        public override int Read()
+        {
+            if (_retryAt != 0 && Clock.Now < _retryAt) { return -1; }
+            JoyInfo info;
+            if (TryGet(out info)) { _retryAt = 0; return Decode(_button, info.Pov); }
+            _retryAt = Clock.Now + Clock.FromMs(500);
+            return -1;
+        }
+
+        public override string Raw()
+        {
+            JoyInfo info;
+            return TryGet(out info) ? "крестовина " + info.Pov + ", кнопки 0x" + info.Buttons.ToString("X") : null;
+        }
+
+        private bool TryGet(out JoyInfo info)
+        {
+            info = new JoyInfo();
+            info.Size = (uint)Marshal.SizeOf(typeof(JoyInfo));
+            info.Flags = 0xFF;
+            return joyGetPosEx(_id, ref info) == 0;
+        }
+    }
+
+    public sealed class AnyPad : PadSource
+    {
+        private readonly PadSource[] _pads;
+        private readonly bool[] _idle;
+        private volatile PadSource _found;
+
+        public PadSource Found { get { return _found; } }
+
+        public AnyPad(PadSource[] pads)
+        {
+            _pads = pads;
+            _idle = new bool[pads.Length];
+            Name = "любой геймпад";
+        }
+
+        public override int Read()
+        {
+            PadSource found = _found;
+            if (found != null)
+            {
+                int value = found.Read();
+                if (value < 0) { _found = null; }
+                return value;
+            }
+            int best = -1;
+            for (int i = 0; i < _pads.Length; i++)
+            {
+                int v = _pads[i].Read();
+                if (v >= 128 && _idle[i]) { _found = _pads[i]; return v; }
+                if (v >= 0 && v < 128) { _idle[i] = true; }
+                if (v >= 0) { best = 0; }
+            }
+            return best;
         }
     }
 
@@ -573,7 +807,7 @@ namespace VmLootV1
             return offset < length ? b[offset] : -1;
         }
 
-        public override int ReadR2()
+        public override int Read()
         {
             // Полные отчёты идут непрерывно. Если они пропали, считаем R2 отпущенной.
             if (_continuous && Clock.ToMs(Clock.Now - Interlocked.Read(ref _lastReport)) > 500) { return -1; }
@@ -631,16 +865,17 @@ namespace VmLootV1
 
     public static class Pads
     {
-        public static PadSource[] FindAll()
+        public static PadSource[] FindAll(PadButton button)
         {
             List<PadSource> all = new List<PadSource>();
-            for (uint i = 0; i < 4; i++) { all.Add(new XInputPad(i)); }
-            all.AddRange(SonyPad.Find());
+            for (uint i = 0; i < 4; i++) { all.Add(new XInputPad(i, button)); }
+            if (button == PadButton.R2) { all.AddRange(SonyPad.Find()); }
+            if (PovPad.Supports(button)) { for (uint i = 0; i < 16; i++) { all.Add(new PovPad(i, button)); } }
             return all.ToArray();
         }
     }
 
-    // ---------------------------------------------------------------- опрос R2 и горячая клавиша
+    // ---------------------------------------------------------------- опрос кнопки геймпада и горячая клавиша
 
     public sealed class InputMonitor
     {
@@ -686,9 +921,9 @@ namespace VmLootV1
                     Engine engine = _engine;
                     if (pad != null && engine != null)
                     {
-                        int v = pad.ReadR2();
+                        int v = pad.Read();
                         PadLost = v < 0;
-                        if (v >= 0 && v <= _off) { armed = true; } // сначала R2 должна быть отпущена
+                        if (v >= 0 && v <= _off) { armed = true; } // сначала кнопка должна быть отпущена
                         bool want = armed && v >= 0 && (held ? v > _off : v >= _on);
                         if (want != held) { held = want; engine.SetActive(want); }
                     }
@@ -713,22 +948,25 @@ namespace VmLootV1
     public static class CloseGuard
     {
         private static Native.CtrlHandler _handler; // ссылка нужна, чтобы делегат не собрал GC
-        private static volatile Engine _engine;
+        private static volatile Action _cleanUp;
 
-        public static void Protect(Engine engine)
+        public static void Protect(Engine engine) { Protect(delegate { engine.Stop(); }); }
+        public static void Protect(GuardedKeyPort port) { Protect(port.Close); }
+
+        private static void Protect(Action cleanUp)
         {
-            _engine = engine;
+            _cleanUp = cleanUp;
             if (_handler != null) { return; }
             _handler = delegate(uint type)
             {
-                Engine e = _engine;
-                if (type >= 2 && e != null) { e.Stop(); }
+                Action action = _cleanUp;
+                if (type >= 2 && action != null) { action(); }
                 return false;
             };
             Native.SetConsoleCtrlHandler(_handler, true);
         }
 
-        public static void Clear() { _engine = null; }
+        public static void Clear() { _cleanUp = null; }
     }
 
     public static class Native
@@ -893,17 +1131,28 @@ function Get-HyperVMachine {
         }
 }
 
+function Split-MachineName([string[]]$Names) {
+    # powershell.exe -File передаёт "VM1,VM2" одной строкой
+    $Names | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ } | Select-Object -Unique
+}
+
+function Get-UniqueMachine($Machines) {
+    $seen = @{}
+    foreach ($m in $Machines) {
+        if (-not $seen.ContainsKey($m.Id)) { $seen[$m.Id] = $true; $m }
+    }
+}
+
 function Select-Machine($Machines, [string[]]$Names, [bool]$Single) {
     if ($Names) {
-        # powershell.exe -File передаёт "VM1,VM2" одной строкой
-        $wanted = @($Names | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ } | Select-Object -Unique)
-        $picked = @(foreach ($n in $wanted) {
+        $picked = @(foreach ($n in @(Split-MachineName $Names)) {
             $m = @($Machines | Where-Object { $_.Name -eq $n })
             if ($m.Count -eq 0) { throw "ВМ '$n' не найдена. Список: -ListVM" }
             if ($m.Count -gt 1) { throw "Имя '$n' носят несколько ВМ. Выберите из списка без -VMName." }
             if (-not $m[0].Running) { throw "ВМ '$n' не запущена." }
             $m[0]
         })
+        $picked = @(Get-UniqueMachine $picked)
         if ($Single -and $picked.Count -ne 1) { throw 'Для -Test укажите ровно одну ВМ.' }
         return $picked
     }
@@ -914,13 +1163,64 @@ function Select-Machine($Machines, [string[]]$Names, [bool]$Single) {
     for ($i = 0; $i -lt $running.Count; $i++) { Write-Host ('  {0}. {1}' -f ($i + 1), $running[$i].Name) }
     if ($Single) { $prompt = 'Номер одной ВМ для теста' } else { $prompt = 'Номера через запятую (например 1,2,3)' }
     while ($true) {
-        $numbers = @((Read-Host $prompt) -split '[,\s]+' | Where-Object { $_ } | Select-Object -Unique)
+        $numbers = @((Read-Host $prompt) -split '[,\s]+' | Where-Object { $_ })
         $bad = @($numbers | Where-Object { $_ -notmatch '^\d{1,3}$' -or [int]$_ -lt 1 -or [int]$_ -gt $running.Count })
-        if ($numbers.Count -gt 0 -and $bad.Count -eq 0 -and (-not $Single -or $numbers.Count -eq 1)) {
-            return @($numbers | ForEach-Object { $running[[int]$_ - 1] })
+        if ($numbers.Count -gt 0 -and $bad.Count -eq 0) {
+            $picked = @(Get-UniqueMachine @($numbers | ForEach-Object { $running[[int]$_ - 1] }))
+            if (-not $Single -or $picked.Count -eq 1) { return $picked }
         }
         Write-Host 'Не понял ввод, попробуйте ещё раз.' -ForegroundColor Yellow
     }
+}
+
+function Invoke-ReleaseOnly($Machines, [string[]]$Names) {
+    $missing = @()
+    $failed = @()
+    if ($Names) {
+        $targets = @()
+        foreach ($n in @(Split-MachineName $Names)) {
+            $found = @($Machines | Where-Object { $_.Name -eq $n })
+            if ($found.Count -eq 0) { $missing += $n }
+            $targets += $found
+        }
+        $targets = @(Get-UniqueMachine $targets)
+    }
+    else { $targets = @(Select-Machine $Machines $null $false) }
+
+    foreach ($m in $targets) {
+        if (-not $m.Running) { Write-Host "$($m.Name): ВМ не запущена, пропущена." -ForegroundColor Yellow; continue }
+        $port = $null
+        try {
+            $port = New-Object VmLootV1.CimKeyPort($m.Id, [uint32]$KeyCode)
+            $code = $port.Release()
+            if ($code -ne 0) { throw "ReleaseKey вернул код $code" }
+            Write-Host "$($m.Name): клавиша отпущена." -ForegroundColor Green
+        }
+        catch {
+            $failed += $m.Name
+            Write-Host "$($m.Name): $($_.Exception.Message)" -ForegroundColor Red
+        }
+        finally {
+            if ($port) { try { $port.Dispose() } catch { Write-Host "$($m.Name): $($_.Exception.Message)" -ForegroundColor Yellow } }
+        }
+    }
+    if ($missing.Count -gt 0) { Write-Host ('ВМ не найдены: ' + ($missing -join ', ') + '. Список: -ListVM') -ForegroundColor Red }
+    if ($failed.Count -gt 0) { Write-Host ('Не подтверждено отпускание клавиши: ' + ($failed -join ', ') + '.') -ForegroundColor Red }
+    return ($targets.Count -gt 0 -and $missing.Count -eq 0 -and $failed.Count -eq 0)
+}
+
+function Get-KeyUpFailure($Port) {
+    for ($i = 0; $i -lt 3; $i++) {
+        if ($i -gt 0) { Start-Sleep -Milliseconds 50 }
+        try {
+            $code = $Port.Release()
+            if ($code -ne 0) { $reason = "ReleaseKey вернул код $code" }
+            elseif ($Port.IsPressed()) { $reason = 'IsKeyPressed сообщает, что она нажата' }
+            else { return }
+        }
+        catch { $reason = $_.Exception.GetBaseException().Message }
+    }
+    return $reason
 }
 
 function Test-KeyboardApi($Machine, $Monitor) {
@@ -935,9 +1235,12 @@ function Test-KeyboardApi($Machine, $Monitor) {
     $windows = @(Get-Process -Name vmconnect -ErrorAction SilentlyContinue).Count
     Write-Host "  Активный процесс: $foreground. Открытых окон VMConnect: $windows."
 
-    $port = New-Object VmLootV1.CimKeyPort($Machine.Id, [uint32]$KeyCode)
+    $port = New-Object VmLootV1.GuardedKeyPort((New-Object VmLootV1.CimKeyPort($Machine.Id, [uint32]$KeyCode)))
     $ok = 0
+    $failure = $null
+    $interrupted = $true
     try {
+        [VmLootV1.CloseGuard]::Protect($port)
         for ($i = 1; $i -le 5; $i++) {
             if ($Monitor.Emergency) { throw 'Аварийная остановка.' }
             $hold = Get-Random -Minimum $HoldMinMs -Maximum ($HoldMaxMs + 1)
@@ -945,20 +1248,34 @@ function Test-KeyboardApi($Machine, $Monitor) {
             $press = $port.Press()
             $latency = $sw.Elapsed.TotalMilliseconds
             $down = $port.IsPressed()
-            $rest = [int]($hold - $sw.Elapsed.TotalMilliseconds)
-            if ($rest -gt 0) { Start-Sleep -Milliseconds $rest }
+            while (-not $Monitor.Emergency -and ($rest = [int]($hold - $sw.Elapsed.TotalMilliseconds)) -gt 0) {
+                Start-Sleep -Milliseconds ([Math]::Min(10, $rest))
+            }
             $release = $port.Release()
+            if ($Monitor.Emergency) { throw 'Аварийная остановка.' }
             $up = -not $port.IsPressed()
             $good = ($press -eq 0 -and $release -eq 0 -and $down -and $up)
             if ($good) { $ok++; $color = 'Green' } else { $color = 'Red' }
             Write-Host ('  {0}/5: PressKey={1}, ReleaseKey={2}, нажата={3}, отпущена={4}, вызов {5:N1} мс' -f $i, $press, $release, $down, $up, $latency) -ForegroundColor $color
+            if ($release -ne 0 -or -not $up) { throw 'Отпускание клавиши не подтвердилось, тест остановлен.' }
             Start-Sleep -Milliseconds 150
         }
+        $interrupted = $false
+    }
+    catch {
+        $failure = $_.Exception.Message
+        $interrupted = $false
     }
     finally {
-        try { [void]$port.Release() } catch { Write-Host "  Не удалось отпустить клавишу: $($_.Exception.Message)" -ForegroundColor Red }
+        $stuck = Get-KeyUpFailure $port
+        if ($stuck) {
+            $stuck = "ВМ '$($Machine.Name)': клавиша может оставаться нажатой ($stuck). Запустите скрипт с -ReleaseOnly."
+            if ($interrupted) { Write-Host "  $stuck" -ForegroundColor Red }
+        }
+        [VmLootV1.CloseGuard]::Clear()
         $port.Dispose()
     }
+    if ($failure -or $stuck) { throw "$failure $stuck".Trim() }
     if ($ok -ne 5) { throw "API подтвердил только $ok нажатий из 5." }
 
     Write-Host '  API подтвердил все нажатия. Откройте ВМ и посмотрите в Блокнот.'
@@ -975,55 +1292,115 @@ function Get-PadPeak($Pads, [int]$Milliseconds) {
     for ($i = 0; $i -lt $max.Count; $i++) { $max[$i] = -1 }
     $sw = [Diagnostics.Stopwatch]::StartNew()
     while ($sw.ElapsedMilliseconds -lt $Milliseconds) {
-        for ($i = 0; $i -lt $Pads.Count; $i++) { $max[$i] = [Math]::Max($max[$i], $Pads[$i].ReadR2()) }
+        for ($i = 0; $i -lt $Pads.Count; $i++) { $max[$i] = [Math]::Max($max[$i], $Pads[$i].Read()) }
         Start-Sleep -Milliseconds 10
     }
     return , $max
 }
 
-function Invoke-R2Calibration($Pads, $Monitor) {
-    Write-Step 'Калибровка R2 (RT)'
-    [void](Read-Host '  Отпустите R2 и нажмите Enter')
+function Get-ButtonText([string]$Button) {
+    $names = @{
+        DPadUp = 'стрелка вверх'; DPadDown = 'стрелка вниз'; DPadLeft = 'стрелка влево'; DPadRight = 'стрелка вправо'
+        A = 'кнопка A'; B = 'кнопка B'; X = 'кнопка X'; Y = 'кнопка Y'; LB = 'кнопка LB'; RB = 'кнопка RB'
+        LS = 'кнопка LS (нажатие левого стика)'; RS = 'кнопка RS (нажатие правого стика)'
+        Back = 'кнопка Back'; Start = 'кнопка Start'; R2 = 'R2'
+    }
+    $name = $names[$Button]
+    [pscustomobject]@{
+        Name   = $name
+        Title  = $name.Substring(0, 1).ToUpper() + $name.Substring(1)
+        Object = $name -replace '^стрелка', 'стрелку' -replace '^кнопка', 'кнопку'
+    }
+}
+
+function Invoke-Calibration($Pads, $Monitor, [string]$Button) {
+    $text = Get-ButtonText $Button
+    if ($Button -eq 'R2') { $title = 'Калибровка R2 (RT)'; $hold = 'Нажмите R2 до упора и держите...' }
+    else { $title = "Калибровка: $($text.Name)"; $hold = "Нажмите $($text.Object) и держите..." }
+    Write-Step $title
+    [void](Read-Host "  Отпустите $($text.Object) и нажмите Enter")
     $rest = Get-PadPeak $Pads 1000
     if (@($rest | Where-Object { $_ -ge 0 }).Count -eq 0) {
         Write-Host '  Геймпад пока молчит. Если он подключён, просто продолжайте.' -ForegroundColor Yellow
     }
 
-    Write-Host '  Нажмите R2 до упора и держите...' -ForegroundColor Yellow
+    Write-Host "  $hold" -ForegroundColor Yellow
     $pick = -1
+    $first = -1
+    $window = $null
     $sw = [Diagnostics.Stopwatch]::StartNew()
     while ($pick -lt 0) {
         if ($Monitor.Emergency) { throw 'Аварийная остановка.' }
-        if ($sw.Elapsed.TotalSeconds -gt 30) {
-            throw 'R2 не обнаружена за 30 секунд. Проверьте подключение; HidHide может скрывать геймпад от PowerShell.'
+        if ($first -lt 0 -and $sw.Elapsed.TotalSeconds -gt 30) {
+            throw "$($text.Title) не обнаружена за 30 секунд. Проверьте подключение и режим геймпада (XInput или DInput); HidHide может скрывать геймпад от PowerShell."
         }
+        $expired = $first -ge 0 -and $window.ElapsedMilliseconds -ge 150
         # Физический DualShock/DualSense важнее виртуального Xbox-геймпада от Steam или DS4Windows
-        $order = @(0..($Pads.Count - 1) | Sort-Object { -not $Pads[$_].IsPhysicalSony }, { $_ })
+        $order = @(0..($Pads.Count - 1) | Sort-Object { -not $Pads[$_].IsPhysicalSony }, { $Pads[$_].IsFallback }, { $_ })
         foreach ($i in $order) {
             $base = [Math]::Max(0, $rest[$i])
-            if ($base -lt 100 -and $Pads[$i].ReadR2() -ge $base + 80) { $pick = $i; break }
+            if ($base -lt 100 -and $Pads[$i].Read() -ge $base + 80) {
+                if ($Pads[$i].IsPhysicalSony) { $pick = $i; break }
+                if ($first -lt 0) { $first = $i; $window = [Diagnostics.Stopwatch]::StartNew() }
+                elseif ($Pads[$first].IsFallback -and -not $Pads[$i].IsFallback) { $first = $i }
+            }
         }
+        if ($pick -lt 0 -and $expired) { $pick = $first }
         Start-Sleep -Milliseconds 10
     }
     Start-Sleep -Milliseconds 300
     $peak = (Get-PadPeak $Pads 700)[$pick]
     $base = [Math]::Max(0, $rest[$pick])
     $range = $peak - $base
-    if ($range -lt 60) { throw 'R2 отпущена слишком рано. Запустите скрипт ещё раз и держите до сообщения.' }
+    if ($range -lt 60) { throw "$($text.Title) отпущена слишком рано. Запустите скрипт ещё раз и держите до сообщения." }
     $on = $base + [int]($range * 0.35)
     $off = $base + [int]($range * 0.20)
 
-    Write-Host '  Отпустите R2...' -ForegroundColor Yellow
+    Write-Host "  Отпустите $($text.Object)..." -ForegroundColor Yellow
     $sw.Restart()
     while ($true) {
-        $value = $Pads[$pick].ReadR2()
+        $value = $Pads[$pick].Read()
         if ($value -ge 0 -and $value -le $off) { break }
         if ($Monitor.Emergency) { throw 'Аварийная остановка.' }
-        if ($sw.Elapsed.TotalSeconds -gt 15) { throw 'R2 не вернулась в исходное положение. Повторите калибровку.' }
+        if ($sw.Elapsed.TotalSeconds -gt 15) { throw "$($text.Title) не вернулась в исходное положение. Повторите калибровку." }
         Start-Sleep -Milliseconds 10
     }
     Write-Host ("  {0}: покой {1}, максимум {2}, включение от {3}, выключение до {4}." -f $Pads[$pick].Name, $base, $peak, $on, $off) -ForegroundColor Green
     return [pscustomobject]@{ Pad = $Pads[$pick]; On = $on; Off = $off }
+}
+
+function Invoke-PadTest {
+    Write-Step 'Проверка геймпада'
+    $devices = @(Get-PnpDevice -PresentOnly -ErrorAction SilentlyContinue |
+        Where-Object { $_.InstanceId -match 'IG_|VID_(04B4|37D7|045E|054C|28DE)' -or $_.FriendlyName -match 'xbox|gamepad|controller for|game controller|flydigi|vader|vigem|игров' })
+    foreach ($d in $devices) { Write-Host "  Устройство: $($d.FriendlyName) [$($d.InstanceId)]" }
+    $apps = @(Get-Process | Where-Object { $_.ProcessName -match '^steam$|rewasd|ds4windows|flydigi|spacestation|followapp|hidhide|joytokey|x360ce' } |
+        Select-Object -ExpandProperty ProcessName -Unique)
+    Write-Host ('  Программы для геймпада: ' + $(if ($apps.Count) { $apps -join ', ' } else { 'не найдены' }))
+
+    $sources = [VmLootV1.Pads]::FindAll('DPadUp')
+    $last = @{}
+    foreach ($s in $sources) {
+        $last[$s.Name] = $s.Raw()
+        if ($null -ne $last[$s.Name]) { Write-Host "  Вижу: $($s.Name): $($last[$s.Name])" -ForegroundColor Green }
+    }
+    Write-Host '  1. Прямо сейчас несколько раз нажмите стрелку вверх на геймпаде.' -ForegroundColor Yellow
+    Write-Host '  2. Щёлкните мышью в окно игры и нажмите стрелку вверх ещё несколько раз. Всего 30 секунд.' -ForegroundColor Yellow
+    $lines = 0
+    $sw = [Diagnostics.Stopwatch]::StartNew()
+    while ($sw.Elapsed.TotalSeconds -lt 30 -and $lines -lt 60) {
+        foreach ($s in $sources) {
+            if ($null -eq $last[$s.Name]) { continue }
+            $raw = $s.Raw()
+            if ($raw -ne $last[$s.Name]) {
+                $last[$s.Name] = "$raw"
+                $lines++
+                Write-Host ('  {0,5:N1} с, окно {1}: {2}: {3}' -f $sw.Elapsed.TotalSeconds, [VmLootV1.Native]::ForegroundProcess(), $s.Name, $raw)
+            }
+        }
+        Start-Sleep -Milliseconds 5
+    }
+    Write-Host "  Готово. Изменений: $lines." -ForegroundColor Green
 }
 
 # ------------------------------------------------------------------ запуск
@@ -1045,6 +1422,8 @@ try {
         Add-Type -TypeDefinition $source -Language CSharp -ReferencedAssemblies $cimAssembly
     }
 
+    if ($PadTest) { Invoke-PadTest; return }
+
     $machines = @(Get-HyperVMachine)
     if ($machines.Count -eq 0) { throw 'ВМ Hyper-V не найдены.' }
     if ($ListVM) {
@@ -1056,25 +1435,31 @@ try {
     Write-Host 'ВНИМАНИЕ: трансляция ввода на несколько клиентов и автоповтор нажатий могут нарушать' -ForegroundColor Yellow
     Write-Host 'правила Path of Exile 2 и привести к блокировке всех участвующих аккаунтов.' -ForegroundColor Yellow
 
+    if ($ReleaseOnly) {
+        if (-not (Invoke-ReleaseOnly $machines $VMName)) { exit 1 }
+        return
+    }
+
     $selected = @(Select-Machine $machines $VMName ([bool]$Test))
     $names = [string[]]@($selected | ForEach-Object { $_.Name })
     $ids = [string[]]@($selected | ForEach-Object { $_.Id })
-
-    if ($ReleaseOnly) {
-        foreach ($m in $selected) {
-            $port = New-Object VmLootV1.CimKeyPort($m.Id, [uint32]$KeyCode)
-            try { Write-Host ("{0}: ReleaseKey = {1}" -f $m.Name, $port.Release()) } finally { $port.Dispose() }
-        }
-        return
-    }
 
     $monitor = New-Object VmLootV1.InputMonitor
     $monitor.Start()
 
     if ($Test) { Test-KeyboardApi $selected[0] $monitor }
 
-    $pads = [VmLootV1.Pads]::FindAll()
-    $calibration = Invoke-R2Calibration $pads $monitor
+    $pads = [VmLootV1.Pads]::FindAll($Button)
+    $anyPad = $null
+    if ($Button -eq 'R2') { $calibration = Invoke-Calibration $pads $monitor $Button }
+    else {
+        $visible = @($pads | Where-Object { $_.Read() -ge 0 } | ForEach-Object { $_.Name })
+        if ($visible.Count) { Write-Host ('  Геймпады: ' + ($visible -join '; ')) }
+        else { Write-Host '  Геймпад пока не виден. Подключите его или запустите проверку: -PadTest' -ForegroundColor Yellow }
+        $anyPad = [VmLootV1.AnyPad]::new($pads)
+        $calibration = [pscustomobject]@{ Pad = $anyPad; On = 128; Off = 127 }
+    }
+    $buttonText = Get-ButtonText $Button
 
     $settings = New-Object VmLootV1.Settings
     $settings.HoldMin = $HoldMinMs; $settings.HoldMax = $HoldMaxMs
@@ -1089,7 +1474,8 @@ try {
     $monitor.Watch($calibration.Pad, $calibration.On, $calibration.Off)
 
     Write-Step ('Готово. ВМ: ' + ($names -join ', '))
-    Write-Host '  Удерживайте R2: идут нажатия. Отпустите: новые нажатия прекращаются.'
+    Write-Host "  Удерживайте $($buttonText.Object): идут нажатия. Отпустите: новые нажатия прекращаются."
+    if ($anyPad) { Write-Host '  Сначала щёлкните в окно игры или ВМ: пока активен терминал, геймпад может не читаться.' -ForegroundColor Yellow }
     Write-Host '  Ctrl+Shift+F11: аварийная остановка. Ctrl+C: обычный выход.'
     if (-not $monitor.HotkeyRegistered) {
         Write-Host '  Ctrl+Shift+F11 занята другой программой, поэтому отслеживается прямым опросом. Проверьте её до игры.' -ForegroundColor Yellow
@@ -1105,7 +1491,11 @@ try {
             if ($lost) { Write-Host '  Нет связи с геймпадом, нажатия остановлены.' -ForegroundColor Yellow }
             else { Write-Host '  Геймпад снова на связи.' -ForegroundColor Green }
         }
-        if ($engine.Active) { $state = 'R2: ЛУТ' } else { $state = 'R2: ожидание' }
+        if ($anyPad -and $anyPad.Found) {
+            Write-Host "  Кнопка сработала: $($anyPad.Found.Name)" -ForegroundColor Green
+            $anyPad = $null
+        }
+        if ($engine.Active) { $state = "$($buttonText.Title): ЛУТ" } else { $state = "$($buttonText.Title): ожидание" }
         $counts = @($engine.Workers | ForEach-Object { '{0}={1}' -f $_.Name, $_.Presses }) -join '  '
         $Host.UI.RawUI.WindowTitle = "$state | $counts"
         Start-Sleep -Milliseconds 100
@@ -1130,7 +1520,7 @@ finally {
         else { Write-Host 'Все клавиши отпущены.' -ForegroundColor Green }
         foreach ($w in $engine.Workers) {
             if ($w.Presses -gt 0) {
-                Write-Host ('  {0}: нажатий {1}, удержание {2:N0}-{3:N0} мс, вызов PressKey в среднем {4:N1} мс' -f $w.Name, $w.Presses, $w.MinHoldMs, $w.MaxHoldMs, $w.AvgPressLatencyMs)
+                Write-Host ('  {0}: нажатий {1}, удержание по оценке хоста {2:N0}-{3:N0} мс, вызов PressKey в среднем {4:N1} мс' -f $w.Name, $w.Presses, $w.MinHoldMs, $w.MaxHoldMs, $w.AvgPressLatencyMs)
             }
         }
     }
