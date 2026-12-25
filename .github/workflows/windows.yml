@@ -20,4 +20,15 @@ jobs:
           if ($p.MainWindowTitle -notmatch 'PoE2 VM Loot') { throw 'The window did not open.' }
           [void]$p.CloseMainWindow()
           if (-not $p.WaitForExit(8000)) { throw 'The app did not close.' }
-          if (-not (Test-Path "$env:APPDATA\PoE2-VM-Loot\settings.xml")) { throw 'Settings were not saved.' }
+          if (Test-Path "$env:LOCALAPPDATA\PoE2-VM-Loot\src") { throw 'Sources were left behind.' }
+      - uses: actions/checkout@v4
+      - name: Check the forms, the drawing lock and the settings
+        shell: powershell
+        run: |
+          New-Item -ItemType Directory shots | Out-Null
+          .\tests\app.ps1 "$env:LOCALAPPDATA\PoE2-VM-Loot\PoE2-VM-Loot.exe" "$PWD\shots"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: forms
+          path: shots

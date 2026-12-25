@@ -25,6 +25,11 @@ public static class UiDemo
             Add("44444444-4444-4444-4444-444444444444", "vm-off", 3)
         };
         Application.EnableVisualStyles();
+        if (args.Length > 2)
+        {
+            while (LockForm.Unlock(args[2])) { Console.WriteLine("UNLOCKED"); }
+            return;
+        }
         Application.Run(new MainForm(args[0]));
         using (StreamWriter w = new StreamWriter(args[1]))
         {
