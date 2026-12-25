@@ -1272,7 +1272,7 @@ finally {
         else { Write-Host 'Все клавиши отпущены.' -ForegroundColor Green }
         foreach ($w in $engine.Workers) {
             if ($w.Presses -gt 0) {
-                Write-Host ('  {0}: нажатий {1}, удержание {2:N0}-{3:N0} мс, вызов PressKey в среднем {4:N1} мс' -f $w.Name, $w.Presses, $w.MinHoldMs, $w.MaxHoldMs, $w.AvgPressLatencyMs)
+                Write-Host ('  {0}: нажатий {1}, удержание по оценке хоста {2:N0}-{3:N0} мс, вызов PressKey в среднем {4:N1} мс' -f $w.Name, $w.Presses, $w.MinHoldMs, $w.MaxHoldMs, $w.AvgPressLatencyMs)
             }
         }
     }
