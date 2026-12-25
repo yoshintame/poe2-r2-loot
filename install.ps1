@@ -18,7 +18,16 @@ $short = $sha.Substring(0, 7)
 Write-Host "Скачиваю версию $short..."
 New-Item -ItemType Directory -Force $src | Out-Null
 foreach ($file in 'PoE2-R2-Loot.ps1', 'src/App.cs', 'src/Lock.cs', 'src/Skin.cs', 'src/Music.cs', 'src/app.manifest', 'assets/scream.png', 'assets/music.mp3') {
-    Invoke-WebRequest "https://raw.githubusercontent.com/$repo/$sha/$file" -OutFile (Join-Path $src (Split-Path $file -Leaf)) -UseBasicParsing
+    for ($try = 1; ; $try++) {
+        try {
+            Invoke-WebRequest "https://raw.githubusercontent.com/$repo/$sha/$file" -OutFile (Join-Path $src (Split-Path $file -Leaf)) -UseBasicParsing
+            break
+        }
+        catch {
+            if ($try -ge 4) { throw "Не удалось скачать ${file}: $($_.Exception.Message)" }
+            Start-Sleep -Seconds (2 * $try)
+        }
+    }
 }
 
 $text = [IO.File]::ReadAllText((Join-Path $src 'PoE2-R2-Loot.ps1'))

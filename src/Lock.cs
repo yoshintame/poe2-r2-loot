@@ -17,8 +17,10 @@ namespace VmLootApp
 {
     public sealed class Sketch
     {
-        public const double PassScore = 0.90;
-        private const double Tolerance = 0.08;
+        public const double PassScore = 0.85;
+        public const double NearScore = 0.72;
+        private const double Tolerance = 0.07;
+        private static readonly double[] Turns = { 0, -0.14, 0.14 }, Scales = { 1, 0.87, 1.15 }, Shifts = { 0, -0.06, 0.06 };
         private const double Step = 0.01;
         private const double MinLength = 2.0;
 
@@ -58,9 +60,31 @@ namespace VmLootApp
 
         public static double Similarity(Sketch a, Sketch b)
         {
-            List<PointF> x = a.Normalized(), y = b.Normalized();
+            List<PointF> x = Thin(a.Normalized()), y = Thin(b.Normalized());
             if (x.Count == 0 || y.Count == 0) { return 0; }
-            return Math.Min(Covered(x, y), Covered(y, x));
+            double best = 0;
+            foreach (double turn in Turns)
+            foreach (double sx in Scales)
+            foreach (double sy in Scales)
+            foreach (double dx in Shifts)
+            foreach (double dy in Shifts)
+            {
+                double cos = Math.Cos(turn), sin = Math.Sin(turn);
+                List<PointF> moved = new List<PointF>(y.Count);
+                foreach (PointF p in y)
+                {
+                    moved.Add(new PointF((float)((p.X * cos - p.Y * sin) * sx + dx), (float)((p.X * sin + p.Y * cos) * sy + dy)));
+                }
+                double there = Covered(x, moved);
+                if (there > best) { best = Math.Max(best, Math.Min(there, Covered(moved, x))); }
+            }
+            return best;
+        }
+
+        private static List<PointF> Thin(List<PointF> points)
+        {
+            int step = Math.Max(1, points.Count / 130);
+            return points.Where(delegate(PointF p, int i) { return i % step == 0; }).ToList();
         }
 
         private static double Covered(List<PointF> points, List<PointF> by)
@@ -304,8 +328,11 @@ namespace VmLootApp
             if (drawn.IsEmpty) { return; }
             if (_samples != null)
             {
-                if (SketchKey.Match(_samples, drawn) >= Sketch.PassScore) { Finish(); return; }
+                double match = SketchKey.Match(_samples, drawn);
+                if (match >= Sketch.PassScore) { Finish(); return; }
                 _canvas.Clear();
+                if (match >= Sketch.NearScore) { ShowStep("Почти похоже. Попробуйте ещё раз, чуть аккуратнее."); return; }
+                ShowStep(null);
                 _scream.Result.Play(this);
                 return;
             }
@@ -321,7 +348,7 @@ namespace VmLootApp
             if (score < Sketch.PassScore)
             {
                 _canvas.Clear();
-                ShowStep("Совпало на " + Math.Floor(score * 100) + "%, нужно 90%. Повторите ещё раз или начните заново с рисунком попроще.");
+                ShowStep("Совпало на " + Math.Floor(score * 100) + "%, нужно " + Math.Round(Sketch.PassScore * 100) + "%. Повторите ещё раз или начните заново с рисунком попроще.");
                 return;
             }
             try { SketchKey.Save(_keyPath, new Sketch[] { _first, drawn }); }
