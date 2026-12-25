@@ -287,7 +287,7 @@ namespace VmLootApp
             Controls.Add(root);
 
             AddRow(root, _header, new RowStyle(SizeType.Absolute, 124));
-            AddRow(root, MachinesBox(), new RowStyle(SizeType.Percent, 70));
+            AddRow(root, MachinesBox(), new RowStyle(SizeType.Percent, 78));
             AddRow(root, BindingsBox(), new RowStyle(SizeType.Absolute, 116));
             AddRow(root, TimingsBox(), new RowStyle(SizeType.Absolute, 148));
             AddRow(root, RunPanel(), new RowStyle(SizeType.Absolute, 90));
@@ -299,7 +299,7 @@ namespace VmLootApp
             _log.BorderStyle = BorderStyle.FixedSingle;
             _log.Font = new Font("Consolas", 9f);
             _log.Dock = DockStyle.Fill;
-            AddRow(root, _log, new RowStyle(SizeType.Percent, 30));
+            AddRow(root, _log, new RowStyle(SizeType.Percent, 22));
             Setup(_changeKey, "Сменить рисунок", delegate { if (LockForm.Change(this, SketchKey.DefaultPath)) { Say("Секретный рисунок изменён."); } });
             _editable.Add(_changeKey);
             FlowLayoutPanel bottom = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false };
@@ -384,6 +384,10 @@ namespace VmLootApp
             _list.Columns.Add("ВМ", 250);
             _list.Columns.Add("Состояние", 150);
             _list.Columns.Add("Нажатий", 170);
+            _list.Resize += delegate
+            {
+                _list.Columns[2].Width = Math.Max(90, _list.ClientSize.Width - _list.Columns[0].Width - _list.Columns[1].Width);
+            };
             _list.ItemCheck += delegate(object sender, ItemCheckEventArgs e)
             {
                 if (!_loadingList && _mode != Mode.Idle) { e.NewValue = e.CurrentValue; }
