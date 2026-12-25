@@ -202,10 +202,7 @@ namespace VmLootApp
             }
         }
 
-        public static string InstallCommand(string keyPath)
-        {
-            return "$env:LOOT_KEY='" + ToCode(Load(keyPath)) + "'; irm https://raw.githubusercontent.com/yoshintame/poe2-r2-loot/main/install.ps1 | iex";
-        }
+        public const string FriendCommand = "irm https://raw.githubusercontent.com/yoshintame/poe2-r2-loot/main/friend.ps1 | iex";
 
         public static double Match(List<Sketch> samples, Sketch drawn)
         {
