@@ -25,6 +25,8 @@ namespace VmLootApp
         public bool Music = true;
         public int GameBest;
         public double Charge = Power.Full;
+        public string FilesUrl = "";
+        public bool Plain;
 
         public static string DefaultPath
         {
@@ -44,6 +46,7 @@ namespace VmLootApp
                     AppConfig c = (AppConfig)new XmlSerializer(typeof(AppConfig)).Deserialize(f);
                     if (c.KeyCode < 1 || c.KeyCode > 254) { c.KeyCode = 0x39; }
                     c.Charge = Power.Clamp(c.Charge);
+                    try { c.FilesUrl = Remote.Normalize(c.FilesUrl); } catch (FormatException) { c.FilesUrl = ""; }
                     return c;
                 }
             }
@@ -254,6 +257,8 @@ namespace VmLootApp
 
         private TableLayoutPanel _root;
         private float _headerHeight;
+        private readonly Pin _pin = new Pin();
+        private bool _atPlant;
         private Mode _mode = Mode.Idle;
         private Engine _engine;
         private InputMonitor _monitor;
@@ -273,8 +278,8 @@ namespace VmLootApp
             _timer.Interval = 100;
             _timer.Tick += delegate { OnTick(); };
             _timer.Start();
-            Shown += delegate { if (_config.Music) { PlayMusic(); } RefreshMachines(); };
-            FormClosed += delegate { Music.Stop(); Music.StopAlarm(); };
+            Shown += delegate { if (_config.Music) { PlayMusic(); } RefreshMachines(); if (_config.FilesUrl != "") { UpdateFiles(false); } };
+            FormClosed += delegate { Music.Stop(); Alarm.Stop(); };
             FormClosing += OnClosing;
         }
 
@@ -323,10 +328,11 @@ namespace VmLootApp
             bottom.Controls.Add(_changeKey);
             bottom.Controls.Add(_share);
             bottom.Controls.Add(_music);
-            Setup(_alarm, "Тревога", delegate { AlarmMenu(); });
+            Setup(_alarm, "Звуки", delegate { AlarmMenu(); });
             bottom.Controls.Add(_alarm);
             bottom.Controls.Add(warning);
             AddRow(root, bottom, new RowStyle(SizeType.Absolute, 44));
+            KeyPreview = true;
             Skin.Apply(this);
             _header.Moving = true;
             _header.Cursor = Cursors.Hand;
@@ -507,6 +513,7 @@ namespace VmLootApp
             _battery.Value = _config.Charge;
             _battery.Margin = new Padding(8, 3, 3, 3);
             _battery.Click += delegate { OpenPlant(); };
+            _battery.Visible = !_config.Plain;
             panel.Controls.Add(_battery);
             panel.Controls.Add(texts);
             return panel;
@@ -647,26 +654,63 @@ namespace VmLootApp
             _config.Charge = _battery.Value = Power.Drain(before, seconds);
             if (!Alarm.Crossed(before, _config.Charge)) { return; }
             Say(_config.Charge > 0 ? "Мало заряда: " + Math.Ceiling(_config.Charge) + "%." : "Заряд кончился.");
-            PlayAlarm();
+            SaveConfig();
+            PlayAlarm(true);
         }
 
-        private void PlayAlarm()
+        private void PlayAlarm(bool loop)
         {
-            string problem = Alarm.Play(Alarm.Folder);
+            string problem = Alarm.Play(Alarm.Folder, loop);
             if (problem != null) { Say("Звук тревоги не сыграл: " + problem); }
         }
 
         private void AlarmMenu()
         {
             ContextMenuStrip menu = new ContextMenuStrip();
-            menu.Items.Add("Послушать", null, delegate { PlayAlarm(); });
-            menu.Items.Add("Выбрать свой звук...", null, delegate { ChooseAlarm(); });
-            menu.Items.Add("Вернуть сирену", null, delegate
+            menu.Items.Add("Послушать тревогу", null, delegate { PlayAlarm(false); });
+            menu.Items.Add("Замолчать", null, delegate { Alarm.Stop(); });
+            menu.Items.Add("Выбрать файл для тревоги...", null, delegate { ChooseAlarm(); });
+            menu.Items.Add("Убрать мой файл", null, delegate
             {
-                try { Alarm.Reset(Alarm.Folder); Say("Тревога: сирена."); }
+                try { Alarm.Reset(Alarm.Folder); Say("Свой файл тревоги убран."); }
                 catch (Exception ex) { Say("Не удалось убрать звук: " + ex.Message); }
             }).Enabled = Alarm.Custom(Alarm.Folder) != null;
+            menu.Items.Add("Ссылка на файлы...", null, delegate { ChooseLink(); });
             menu.Show(_alarm, new Point(0, -menu.PreferredSize.Height));
+        }
+
+        private void ChooseLink()
+        {
+            using (LinkForm form = new LinkForm(_config.FilesUrl))
+            {
+                if (form.ShowDialog(this) != DialogResult.OK) { return; }
+                _config.FilesUrl = form.Link;
+            }
+            SaveConfig();
+            UpdateFiles(true);
+        }
+
+        private async void UpdateFiles(bool talk)
+        {
+            string url = _config.FilesUrl, folder = Remote.DefaultFolder;
+            if (talk) { Say(url == "" ? "Возвращаю встроенные звуки." : "Скачиваю звуки..."); }
+            Remote.Result result = null;
+            string error = null;
+            try { result = await Task.Run(delegate { return Remote.Check(url, folder); }); }
+            catch (Exception ex) { error = ex.Message; }
+            if (IsDisposed || _closing || url != _config.FilesUrl) { return; }
+            if (error == null && result.Changes.Count > 0)
+            {
+                bool playing = _config.Music && Application.OpenForms.Count == 1;
+                Music.Stop();
+                Alarm.Stop();
+                try { Remote.Apply(result, folder); }
+                catch (Exception ex) { error = ex.Message; }
+                if (playing) { Music.Play(Music.DefaultPath); }
+            }
+            if (error == null) { error = result.Problem; }
+            if (error != null) { Say("Звуки по ссылке: " + error); }
+            if (talk && url != "" && result != null) { Say(result.Found.Count == 0 ? "По ссылке звуков не нашлось." : "По ссылке: " + string.Join(", ", result.Found) + "."); }
         }
 
         private void ChooseAlarm()
@@ -677,18 +721,21 @@ namespace VmLootApp
                 try { Alarm.Choose(dialog.FileName, Alarm.Folder); }
                 catch (Exception ex) { Say("Не удалось взять звук: " + ex.Message); return; }
             }
-            Say("Свой звук тревоги выбран. Играет не больше 10 секунд.");
-            PlayAlarm();
+            Say("Свой звук тревоги выбран.");
+            PlayAlarm(false);
         }
 
         private void OpenPlant()
         {
             if (_mode != Mode.Idle) { return; }
+            Alarm.Stop();
+            _atPlant = true;
             using (PlantForm plant = new PlantForm(_config.Charge))
             {
                 plant.ShowDialog(this);
                 _config.Charge = _battery.Value = plant.Value;
             }
+            _atPlant = false;
             if (_config.Charge > 0) { SetStatus("Остановлено", Skin.Soft); }
             SaveConfig();
         }
@@ -719,6 +766,17 @@ namespace VmLootApp
         {
             if (!LockForm.Change(this, SketchKey.DefaultPath)) { return; }
             Copy(SketchKey.ToCode(SketchKey.Load(SketchKey.DefaultPath)), "Код рисунка скопирован. Он заработает у друзей, когда попадёт в файл friend.key в репозитории.");
+        }
+
+        protected override void OnKeyPress(KeyPressEventArgs e)
+        {
+            base.OnKeyPress(e);
+            if (!_pin.Type(e.KeyChar)) { return; }
+            _config.Plain = !_config.Plain;
+            _battery.Visible = !_config.Plain;
+            Alarm.Stop();
+            SaveConfig();
+            Say(_config.Plain ? "Обычный режим: без рисунка и зарядки." : "Режим с рисунком и зарядкой.");
         }
 
         private void BindKey()
@@ -793,7 +851,7 @@ namespace VmLootApp
         private async void StartRun()
         {
             if (_mode != Mode.Idle) { return; }
-            if (_config.Charge <= 0) { Say("Нет электричества. Зарядите батарейку."); OpenPlant(); return; }
+            if (!_config.Plain && _config.Charge <= 0) { Say("Нет электричества. Зарядите батарейку."); OpenPlant(); return; }
             SaveConfig();
             string invalid = _config.Validate();
             if (invalid != null) { Say(invalid); return; }
@@ -864,10 +922,10 @@ namespace VmLootApp
         {
             double passed = Math.Min(1, _tick.Elapsed.TotalSeconds);
             _tick.Restart();
+            if (!_atPlant && !_config.Plain) { Spend(passed); }
             if (_mode != Mode.Running) { return; }
             UpdateRun();
-            if (_engine.Active) { Spend(passed); }
-            if (_config.Charge <= 0) { StopRun("Кончилось электричество"); return; }
+            if (!_config.Plain && _config.Charge <= 0) { StopRun("Кончилось электричество"); return; }
             if (_monitor.Emergency) { StopRun("Аварийная остановка"); return; }
             if (_engine.AllFailed) { StopRun("Все ВМ отключены из-за ошибок"); return; }
             string pad = _monitor.PadLost ? "Геймпад не найден"

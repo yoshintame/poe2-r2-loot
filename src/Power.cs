@@ -13,12 +13,12 @@ namespace VmLootApp
     public static class Power
     {
         public const double Full = 100;
-        public const double SecondsPerCharge = 300;
+        public const double SecondsPerCharge = 8 * 3600;
         public const double PerCycle = 4;
 
         public static double Clamp(double value) { return double.IsNaN(value) ? Full : Math.Max(0, Math.Min(Full, value)); }
 
-        public static double Drain(double value, double heldSeconds) { return Clamp(value - heldSeconds * Full / SecondsPerCharge); }
+        public static double Drain(double value, double seconds) { return Clamp(value - seconds * Full / SecondsPerCharge); }
 
         public static Color ColorOf(double value)
         {

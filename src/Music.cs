@@ -11,10 +11,10 @@ namespace VmLootApp
         [DllImport("winmm.dll", CharSet = CharSet.Unicode)]
         private static extern int mciSendString(string command, string result, int length, System.IntPtr window);
 
-        public static string DefaultPath { get { return Beside("music.mp3"); } }
-        public static string TensionPath { get { return Beside("tension.mp3"); } }
+        public static string DefaultPath { get { return Remote.Pick(Remote.Background, Beside("music.mp3")); } }
+        public static string TensionPath { get { return Remote.Pick(Remote.LockMusic, Beside("tension.mp3")); } }
 
-        public static string HappyPath { get { return Beside("happy.mp3"); } }
+        public static string HappyPath { get { return Remote.Pick(Remote.GameMusic, Beside("happy.mp3")); } }
 
         private static string Beside(string name) { return Path.Combine(Path.GetDirectoryName(Application.ExecutablePath), name); }
 
@@ -35,16 +35,11 @@ namespace VmLootApp
 
         public static void Stop() { Send("close loot"); }
 
-        public static string PlayAlarm(string path, int longestMs)
+        public static string PlayAlarm(string path, bool loop)
         {
             StopAlarm();
             int code = Send("open \"" + path + "\" type mpegvideo alias alarm");
-            if (code == 0)
-            {
-                Send("set alarm time format milliseconds");
-                code = Send("play alarm from 0 to " + longestMs);
-                if (code != 0) { code = Send("play alarm from 0"); }
-            }
+            if (code == 0) { code = Send(loop ? "play alarm repeat" : "play alarm"); }
             return code == 0 ? null : "ошибка Windows " + code;
         }
 
