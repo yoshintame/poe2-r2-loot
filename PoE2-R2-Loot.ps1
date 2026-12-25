@@ -1066,6 +1066,20 @@ function Invoke-ReleaseOnly($Machines, [string[]]$Names) {
     return ($targets.Count -gt 0 -and $missing.Count -eq 0 -and $failed.Count -eq 0)
 }
 
+function Get-KeyUpFailure($Port) {
+    for ($i = 0; $i -lt 3; $i++) {
+        if ($i -gt 0) { Start-Sleep -Milliseconds 50 }
+        try {
+            $code = $Port.Release()
+            if ($code -ne 0) { $reason = "ReleaseKey вернул код $code" }
+            elseif ($Port.IsPressed()) { $reason = 'IsKeyPressed сообщает, что она нажата' }
+            else { return }
+        }
+        catch { $reason = $_.Exception.GetBaseException().Message }
+    }
+    return $reason
+}
+
 function Test-KeyboardApi($Machine, $Monitor) {
     Write-Step "Проверка ввода в ВМ '$($Machine.Name)' без активного окна VMConnect"
     Write-Host '  1. В ВМ откройте Блокнот и щёлкните в поле текста.'
@@ -1080,6 +1094,8 @@ function Test-KeyboardApi($Machine, $Monitor) {
 
     $port = New-Object VmLootV1.GuardedKeyPort((New-Object VmLootV1.CimKeyPort($Machine.Id, [uint32]$KeyCode)))
     $ok = 0
+    $failure = $null
+    $interrupted = $true
     try {
         [VmLootV1.CloseGuard]::Protect($port)
         for ($i = 1; $i -le 5; $i++) {
@@ -1098,14 +1114,25 @@ function Test-KeyboardApi($Machine, $Monitor) {
             $good = ($press -eq 0 -and $release -eq 0 -and $down -and $up)
             if ($good) { $ok++; $color = 'Green' } else { $color = 'Red' }
             Write-Host ('  {0}/5: PressKey={1}, ReleaseKey={2}, нажата={3}, отпущена={4}, вызов {5:N1} мс' -f $i, $press, $release, $down, $up, $latency) -ForegroundColor $color
+            if ($release -ne 0 -or -not $up) { throw 'Отпускание клавиши не подтвердилось, тест остановлен.' }
             Start-Sleep -Milliseconds 150
         }
+        $interrupted = $false
+    }
+    catch {
+        $failure = $_.Exception.Message
+        $interrupted = $false
     }
     finally {
-        try { [void]$port.Release() } catch { Write-Host "  Не удалось отпустить клавишу: $($_.Exception.Message)" -ForegroundColor Red }
+        $stuck = Get-KeyUpFailure $port
+        if ($stuck) {
+            $stuck = "ВМ '$($Machine.Name)': клавиша может оставаться нажатой ($stuck). Запустите скрипт с -ReleaseOnly."
+            if ($interrupted) { Write-Host "  $stuck" -ForegroundColor Red }
+        }
         [VmLootV1.CloseGuard]::Clear()
         $port.Dispose()
     }
+    if ($failure -or $stuck) { throw "$failure $stuck".Trim() }
     if ($ok -ne 5) { throw "API подтвердил только $ok нажатий из 5." }
 
     Write-Host '  API подтвердил все нажатия. Откройте ВМ и посмотрите в Блокнот.'

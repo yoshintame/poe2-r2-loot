@@ -10,6 +10,7 @@ namespace FakeHyperV
         public bool NoKeyboard, NoKeyState, ReleaseThrows, StateThrows;
         public bool Down;
         public int Presses, Releases;
+        public int ReleaseFailures, ReleaseIgnored, PressIgnored;
     }
 
     public static class HostState
@@ -90,12 +91,15 @@ namespace Microsoft.Management.Infrastructure
                 case "PressKey":
                     vm.Presses++;
                     code = vm.PressCode;
+                    if (code == 0 && vm.PressIgnored > 0) { vm.PressIgnored--; break; }
                     if (code == 0) { vm.Down = true; }
                     break;
                 case "ReleaseKey":
                     vm.Releases++;
                     if (vm.ReleaseThrows) { throw new InvalidOperationException("fake release failure"); }
                     code = vm.ReleaseCode;
+                    if (vm.ReleaseFailures > 0) { vm.ReleaseFailures--; code = 32775; }
+                    if (code == 0 && vm.ReleaseIgnored > 0) { vm.ReleaseIgnored--; break; }
                     if (code == 0) { vm.Down = false; }
                     break;
                 case "IsKeyPressed":

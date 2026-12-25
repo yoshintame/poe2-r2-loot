@@ -140,6 +140,7 @@ function New-Monitor([int]$EmergencyAfterMs = -1) {
 function Reset-Vm($Machine) {
     $f = $Machine.Fake
     $f.Down = $false; $f.Presses = 0; $f.Releases = 0; $f.ReleaseCode = 0; $f.StateCode = 0; $f.NoKeyState = $false; $f.NoKeyboard = $false; $f.ReleaseThrows = $false
+    $f.ReleaseFailures = 0; $f.ReleaseIgnored = 0; $f.PressIgnored = 0
 }
 
 Test-Case '-Test: five confirmed presses' {
@@ -163,6 +164,91 @@ Test-Case '-Test: missing keyState is not a confirmation' {
     Set-Answers '' 'д'
     Assert-Throws { Test-KeyboardApi $vm1 (New-Monitor) } 'keyState'
     Assert-True (-not $vm1.Fake.Down) 'key stayed down'
+}
+Test-Case '-Test: ReleaseKey that never succeeds stops the test after one press' {
+    Reset-Vm $vm1
+    $vm1.Fake.ReleaseCode = 32775
+    Set-Answers '' 'д'
+    Assert-Throws { Test-KeyboardApi $vm1 (New-Monitor) } "vm1.*32775.*-ReleaseOnly"
+    Assert-True ($vm1.Fake.Presses -eq 1) "presses $($vm1.Fake.Presses)"
+    Assert-True ($vm1.Fake.Releases -ge 3) "releases $($vm1.Fake.Releases)"
+}
+Test-Case '-Test: ReleaseKey that throws names the VM and -ReleaseOnly' {
+    Reset-Vm $vm1
+    $vm1.Fake.ReleaseThrows = $true
+    Set-Answers '' 'д'
+    Assert-Throws { Test-KeyboardApi $vm1 (New-Monitor) } "vm1.*fake release failure.*-ReleaseOnly"
+    Assert-True ($vm1.Fake.Presses -eq 1) "presses $($vm1.Fake.Presses)"
+    Assert-True ($vm1.Fake.Releases -ge 3) "releases $($vm1.Fake.Releases)"
+}
+Test-Case '-Test: key reported down after ReleaseKey=0 stops the test' {
+    Reset-Vm $vm1
+    $vm1.Fake.ReleaseIgnored = 1000
+    Set-Answers '' 'д'
+    Assert-Throws { Test-KeyboardApi $vm1 (New-Monitor) } "vm1.*-ReleaseOnly"
+    Assert-True ($vm1.Fake.Presses -eq 1) "presses $($vm1.Fake.Presses)"
+}
+Test-Case '-Test: one failed release is retried and nothing is pressed after it' {
+    foreach ($field in 'ReleaseFailures', 'ReleaseIgnored') {
+        Reset-Vm $vm1
+        $vm1.Fake.$field = 1
+        Set-Answers '' 'д'
+        $message = ''
+        try { Test-KeyboardApi $vm1 (New-Monitor) } catch { $message = $_.Exception.Message }
+        Assert-True ($message -match 'тест остановлен' -and $message -notmatch 'ReleaseOnly') "${field}: message '$message'"
+        Assert-True ($vm1.Fake.Presses -eq 1 -and -not $vm1.Fake.Down) "${field}: presses $($vm1.Fake.Presses), down $($vm1.Fake.Down)"
+    }
+}
+Test-Case '-Test: emergency stop retries a failing release' {
+    Reset-Vm $vm1
+    $vm1.Fake.ReleaseFailures = 2
+    Set-Answers ''
+    $HoldMinMs = 2000; $HoldMaxMs = 2000
+    Assert-Throws { Test-KeyboardApi $vm1 (New-Monitor 300) } '^Аварийная остановка\.$'
+    Assert-True ($vm1.Fake.Presses -eq 1 -and -not $vm1.Fake.Down) 'key stayed down'
+}
+Test-Case '-Test: emergency stop with a stuck key names the VM and -ReleaseOnly' {
+    Reset-Vm $vm1
+    $vm1.Fake.ReleaseCode = 32775
+    Set-Answers ''
+    Assert-Throws { Test-KeyboardApi $vm1 (New-Monitor 50) } 'Аварийная остановка.*vm1.*-ReleaseOnly'
+}
+Test-Case '-Test: unobserved press with a confirmed key-up does not stop the test' {
+    Reset-Vm $vm1
+    $vm1.Fake.PressIgnored = 1
+    Set-Answers '' 'д'
+    Assert-Throws { Test-KeyboardApi $vm1 (New-Monitor) } 'только 4 нажатий из 5'
+    Assert-True ($vm1.Fake.Presses -eq 5) "presses $($vm1.Fake.Presses)"
+}
+Test-Case '-Test: Ctrl+C retries the release and reports a stuck key' {
+    foreach ($failures in 2, 1000) {
+        Reset-Vm $vm1
+        $vm1.Fake.ReleaseFailures = $failures
+        $lines = [Collections.ArrayList]::Synchronized((New-Object Collections.ArrayList))
+        $shell = [PowerShell]::Create()
+        try {
+            [void]$shell.AddScript({
+                param($Source, $Machine, $Lines)
+                $ErrorActionPreference = 'Stop'
+                Set-StrictMode -Version 2.0
+                . ([scriptblock]::Create($Source))
+                function Read-Host { '' }
+                function Write-Host($Object, $ForegroundColor) { [void]$Lines.Add("$Object") }
+                $KeyCode = 0x39; $HoldMinMs = 2000; $HoldMaxMs = 2000
+                Test-KeyboardApi $Machine ([pscustomobject]@{ Emergency = $false })
+            }).AddArgument((@($functions | ForEach-Object { $_.Extent.Text }) -join "`n").Replace('[VmLootV1.Native]::ForegroundProcess()', "'stub'")).AddArgument($vm1).AddArgument($lines)
+            [void]$shell.BeginInvoke()
+            $sw = [Diagnostics.Stopwatch]::StartNew()
+            while (-not $vm1.Fake.Down -and $sw.ElapsedMilliseconds -lt 5000) { Start-Sleep -Milliseconds 10 }
+            Assert-True $vm1.Fake.Down 'no press'
+            $shell.Stop()
+        }
+        finally { $shell.Dispose() }
+        $reported = ($lines -join "`n") -match "vm1.*-ReleaseOnly"
+        Assert-True ($vm1.Fake.Presses -eq 1) "presses $($vm1.Fake.Presses)"
+        Assert-True ($vm1.Fake.Down -eq ($failures -eq 1000)) "failures ${failures}: down $($vm1.Fake.Down)"
+        Assert-True ($reported -eq ($failures -eq 1000)) "failures ${failures}: reported $reported"
+    }
 }
 
 function New-Pad([string]$Name, [bool]$Sony, [int]$PressAfterMs) {
