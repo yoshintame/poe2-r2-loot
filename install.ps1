@@ -2,12 +2,12 @@ $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
-$repo = 'yoshintame/poe2-r2-loot'
-$dir = Join-Path $env:LOCALAPPDATA 'PoE2-VM-Loot'
-$exe = Join-Path $dir 'PoE2-VM-Loot.exe'
+$repo = 'yoshintame/telefon'
+$dir = Join-Path $env:LOCALAPPDATA 'telefon'
+$exe = Join-Path $dir 'telefon.exe'
 $src = Join-Path $dir 'src'
 
-if (Get-Process -Name 'PoE2-VM-Loot' -ErrorAction SilentlyContinue) {
+if (Get-Process -Name 'telefon' -ErrorAction SilentlyContinue) {
     Write-Host 'Программа сейчас открыта. Закройте её и запустите команду ещё раз.' -ForegroundColor Yellow
     return
 }
@@ -17,7 +17,7 @@ $sha = (Invoke-RestMethod "https://api.github.com/repos/$repo/commits/$ref" -Hea
 $short = $sha.Substring(0, 7)
 Write-Host "Скачиваю версию $short..."
 New-Item -ItemType Directory -Force $src | Out-Null
-foreach ($file in 'PoE2-R2-Loot.ps1', 'src/App.cs', 'src/Lock.cs', 'src/Skin.cs', 'src/Music.cs', 'src/Game.cs', 'src/Power.cs', 'src/Alarm.cs', 'src/app.manifest', 'assets/scream.png', 'assets/music.mp3', 'assets/tension.mp3', 'assets/happy.mp3') {
+foreach ($file in 'telefon.ps1', 'src/App.cs', 'src/Lock.cs', 'src/Skin.cs', 'src/Music.cs', 'src/Game.cs', 'src/Power.cs', 'src/Alarm.cs', 'src/app.manifest', 'assets/scream.png', 'assets/music.mp3', 'assets/tension.mp3', 'assets/happy.mp3') {
     for ($try = 1; ; $try++) {
         try {
             Invoke-WebRequest "https://raw.githubusercontent.com/$repo/$sha/$file" -OutFile (Join-Path $src (Split-Path $file -Leaf)) -UseBasicParsing
@@ -30,9 +30,9 @@ foreach ($file in 'PoE2-R2-Loot.ps1', 'src/App.cs', 'src/Lock.cs', 'src/Skin.cs'
     }
 }
 
-$text = [IO.File]::ReadAllText((Join-Path $src 'PoE2-R2-Loot.ps1'))
+$text = [IO.File]::ReadAllText((Join-Path $src 'telefon.ps1'))
 $match = [regex]::Match($text, "(?s)\`$source = @'\r?\n(.*?)\r?\n'@")
-if (-not $match.Success) { throw 'Не найден код движка в PoE2-R2-Loot.ps1.' }
+if (-not $match.Success) { throw 'Не найден код движка в telefon.ps1.' }
 $utf8 = New-Object Text.UTF8Encoding($true)
 [IO.File]::WriteAllText((Join-Path $src 'Engine.cs'), $match.Groups[1].Value, $utf8)
 [IO.File]::WriteAllText((Join-Path $src 'Version.cs'), "[assembly: System.Reflection.AssemblyInformationalVersion(`"$short`")]", $utf8)
@@ -61,10 +61,10 @@ Move-Item $new $exe -Force
 foreach ($track in 'music.mp3', 'tension.mp3', 'happy.mp3') { Move-Item (Join-Path $src $track) (Join-Path $dir $track) -Force }
 Remove-Item $src -Recurse -Force
 
-$link = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path ([Environment]::GetFolderPath('Desktop')) 'PoE2 VM Loot.lnk'))
+$link = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path ([Environment]::GetFolderPath('Desktop')) 'telefon.lnk'))
 $link.TargetPath = $exe
 $link.WorkingDirectory = $dir
 $link.Save()
 
-Write-Host "Готово, версия $short. Ярлык «PoE2 VM Loot» на рабочем столе." -ForegroundColor Green
+Write-Host "Готово, версия $short. Ярлык «telefon» на рабочем столе." -ForegroundColor Green
 Start-Process $exe
