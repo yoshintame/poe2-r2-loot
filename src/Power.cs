@@ -13,7 +13,7 @@ namespace VmLootApp
     public static class Power
     {
         public const double Full = 100;
-        public const double SecondsPerCharge = 300;
+        public const double SecondsPerCharge = 3000;
         public const double PerCycle = 4;
 
         public static double Clamp(double value) { return double.IsNaN(value) ? Full : Math.Max(0, Math.Min(Full, value)); }

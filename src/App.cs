@@ -25,6 +25,7 @@ namespace VmLootApp
         public bool Music = true;
         public int GameBest;
         public double Charge = Power.Full;
+        public string FilesUrl = "";
 
         public static string DefaultPath
         {
@@ -44,6 +45,7 @@ namespace VmLootApp
                     AppConfig c = (AppConfig)new XmlSerializer(typeof(AppConfig)).Deserialize(f);
                     if (c.KeyCode < 1 || c.KeyCode > 254) { c.KeyCode = 0x39; }
                     c.Charge = Power.Clamp(c.Charge);
+                    try { c.FilesUrl = Remote.Normalize(c.FilesUrl); } catch (FormatException) { c.FilesUrl = ""; }
                     return c;
                 }
             }
@@ -273,8 +275,8 @@ namespace VmLootApp
             _timer.Interval = 100;
             _timer.Tick += delegate { OnTick(); };
             _timer.Start();
-            Shown += delegate { if (_config.Music) { PlayMusic(); } RefreshMachines(); };
-            FormClosed += delegate { Music.Stop(); Music.StopAlarm(); };
+            Shown += delegate { if (_config.Music) { PlayMusic(); } RefreshMachines(); if (_config.FilesUrl != "") { UpdateFiles(false); } };
+            FormClosed += delegate { Music.Stop(); Alarm.Stop(); };
             FormClosing += OnClosing;
         }
 
@@ -323,7 +325,7 @@ namespace VmLootApp
             bottom.Controls.Add(_changeKey);
             bottom.Controls.Add(_share);
             bottom.Controls.Add(_music);
-            Setup(_alarm, "Тревога", delegate { AlarmMenu(); });
+            Setup(_alarm, "Звуки", delegate { AlarmMenu(); });
             bottom.Controls.Add(_alarm);
             bottom.Controls.Add(warning);
             AddRow(root, bottom, new RowStyle(SizeType.Absolute, 44));
@@ -647,26 +649,63 @@ namespace VmLootApp
             _config.Charge = _battery.Value = Power.Drain(before, seconds);
             if (!Alarm.Crossed(before, _config.Charge)) { return; }
             Say(_config.Charge > 0 ? "Мало заряда: " + Math.Ceiling(_config.Charge) + "%." : "Заряд кончился.");
-            PlayAlarm();
+            SaveConfig();
+            PlayAlarm(true);
         }
 
-        private void PlayAlarm()
+        private void PlayAlarm(bool loop)
         {
-            string problem = Alarm.Play(Alarm.Folder);
+            string problem = Alarm.Play(Alarm.Folder, loop);
             if (problem != null) { Say("Звук тревоги не сыграл: " + problem); }
         }
 
         private void AlarmMenu()
         {
             ContextMenuStrip menu = new ContextMenuStrip();
-            menu.Items.Add("Послушать", null, delegate { PlayAlarm(); });
-            menu.Items.Add("Выбрать свой звук...", null, delegate { ChooseAlarm(); });
-            menu.Items.Add("Вернуть сирену", null, delegate
+            menu.Items.Add("Послушать тревогу", null, delegate { PlayAlarm(false); });
+            menu.Items.Add("Замолчать", null, delegate { Alarm.Stop(); });
+            menu.Items.Add("Выбрать файл для тревоги...", null, delegate { ChooseAlarm(); });
+            menu.Items.Add("Убрать мой файл", null, delegate
             {
-                try { Alarm.Reset(Alarm.Folder); Say("Тревога: сирена."); }
+                try { Alarm.Reset(Alarm.Folder); Say("Свой файл тревоги убран."); }
                 catch (Exception ex) { Say("Не удалось убрать звук: " + ex.Message); }
             }).Enabled = Alarm.Custom(Alarm.Folder) != null;
+            menu.Items.Add("Ссылка на файлы...", null, delegate { ChooseLink(); });
             menu.Show(_alarm, new Point(0, -menu.PreferredSize.Height));
+        }
+
+        private void ChooseLink()
+        {
+            using (LinkForm form = new LinkForm(_config.FilesUrl))
+            {
+                if (form.ShowDialog(this) != DialogResult.OK) { return; }
+                _config.FilesUrl = form.Link;
+            }
+            SaveConfig();
+            UpdateFiles(true);
+        }
+
+        private async void UpdateFiles(bool talk)
+        {
+            string url = _config.FilesUrl, folder = Remote.DefaultFolder;
+            if (talk) { Say(url == "" ? "Возвращаю встроенные звуки." : "Скачиваю звуки..."); }
+            Remote.Result result = null;
+            string error = null;
+            try { result = await Task.Run(delegate { return Remote.Check(url, folder); }); }
+            catch (Exception ex) { error = ex.Message; }
+            if (IsDisposed || _closing || url != _config.FilesUrl) { return; }
+            if (error == null && result.Changes.Count > 0)
+            {
+                bool playing = _config.Music && Application.OpenForms.Count == 1;
+                Music.Stop();
+                Alarm.Stop();
+                try { Remote.Apply(result, folder); }
+                catch (Exception ex) { error = ex.Message; }
+                if (playing) { Music.Play(Music.DefaultPath); }
+            }
+            if (error == null) { error = result.Problem; }
+            if (error != null) { Say("Звуки по ссылке: " + error); }
+            if (talk && url != "" && result != null) { Say(result.Found.Count == 0 ? "По ссылке звуков не нашлось." : "По ссылке: " + string.Join(", ", result.Found) + "."); }
         }
 
         private void ChooseAlarm()
@@ -677,13 +716,14 @@ namespace VmLootApp
                 try { Alarm.Choose(dialog.FileName, Alarm.Folder); }
                 catch (Exception ex) { Say("Не удалось взять звук: " + ex.Message); return; }
             }
-            Say("Свой звук тревоги выбран. Играет не больше 10 секунд.");
-            PlayAlarm();
+            Say("Свой звук тревоги выбран.");
+            PlayAlarm(false);
         }
 
         private void OpenPlant()
         {
             if (_mode != Mode.Idle) { return; }
+            Alarm.Stop();
             using (PlantForm plant = new PlantForm(_config.Charge))
             {
                 plant.ShowDialog(this);

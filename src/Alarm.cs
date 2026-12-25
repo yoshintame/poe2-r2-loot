@@ -8,7 +8,6 @@ namespace VmLootApp
 {
     public static class Alarm
     {
-        private const int LongestMs = 10000;
         private static readonly string[] Types = { ".mp3", ".wav" };
         private static readonly double[] Levels = { 20, 10, 5, 0 };
         private static SoundPlayer _siren;
@@ -38,20 +37,27 @@ namespace VmLootApp
 
         public static void Reset(string folder)
         {
-            Music.StopAlarm();
+            Stop();
             foreach (string t in Types) { File.Delete(Path.Combine(folder, "alarm" + t)); }
         }
 
-        public static string Play(string folder)
+        public static void Stop()
         {
-            string file = Custom(folder), problem = null;
+            Music.StopAlarm();
+            if (_siren != null) { _siren.Stop(); }
+        }
+
+        public static string Play(string folder, bool loop)
+        {
+            Stop();
+            string file = Custom(folder) ?? Remote.Pick(Remote.AlarmSound, null), problem = null;
             if (file != null)
             {
-                problem = Music.PlayAlarm(file, LongestMs);
+                problem = Music.PlayAlarm(file, loop);
                 if (problem == null) { return null; }
             }
             if (_siren == null) { _siren = new SoundPlayer(new MemoryStream(Siren())); }
-            try { _siren.Play(); }
+            try { if (loop) { _siren.PlayLooping(); } else { _siren.Play(); } }
             catch (Exception ex) { return ex.Message; }
             return problem;
         }
