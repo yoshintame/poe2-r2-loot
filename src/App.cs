@@ -26,6 +26,7 @@ namespace VmLootApp
         public int GameBest;
         public double Charge = Power.Full;
         public string FilesUrl = "";
+        public bool Plain;
 
         public static string DefaultPath
         {
@@ -256,6 +257,8 @@ namespace VmLootApp
 
         private TableLayoutPanel _root;
         private float _headerHeight;
+        private readonly Pin _pin = new Pin();
+        private bool _atPlant;
         private Mode _mode = Mode.Idle;
         private Engine _engine;
         private InputMonitor _monitor;
@@ -329,6 +332,7 @@ namespace VmLootApp
             bottom.Controls.Add(_alarm);
             bottom.Controls.Add(warning);
             AddRow(root, bottom, new RowStyle(SizeType.Absolute, 44));
+            KeyPreview = true;
             Skin.Apply(this);
             _header.Moving = true;
             _header.Cursor = Cursors.Hand;
@@ -509,6 +513,7 @@ namespace VmLootApp
             _battery.Value = _config.Charge;
             _battery.Margin = new Padding(8, 3, 3, 3);
             _battery.Click += delegate { OpenPlant(); };
+            _battery.Visible = !_config.Plain;
             panel.Controls.Add(_battery);
             panel.Controls.Add(texts);
             return panel;
@@ -724,11 +729,13 @@ namespace VmLootApp
         {
             if (_mode != Mode.Idle) { return; }
             Alarm.Stop();
+            _atPlant = true;
             using (PlantForm plant = new PlantForm(_config.Charge))
             {
                 plant.ShowDialog(this);
                 _config.Charge = _battery.Value = plant.Value;
             }
+            _atPlant = false;
             if (_config.Charge > 0) { SetStatus("Остановлено", Skin.Soft); }
             SaveConfig();
         }
@@ -759,6 +766,17 @@ namespace VmLootApp
         {
             if (!LockForm.Change(this, SketchKey.DefaultPath)) { return; }
             Copy(SketchKey.ToCode(SketchKey.Load(SketchKey.DefaultPath)), "Код рисунка скопирован. Он заработает у друзей, когда попадёт в файл friend.key в репозитории.");
+        }
+
+        protected override void OnKeyPress(KeyPressEventArgs e)
+        {
+            base.OnKeyPress(e);
+            if (!_pin.Type(e.KeyChar)) { return; }
+            _config.Plain = !_config.Plain;
+            _battery.Visible = !_config.Plain;
+            Alarm.Stop();
+            SaveConfig();
+            Say(_config.Plain ? "Обычный режим: без рисунка и зарядки." : "Режим с рисунком и зарядкой.");
         }
 
         private void BindKey()
@@ -833,7 +851,7 @@ namespace VmLootApp
         private async void StartRun()
         {
             if (_mode != Mode.Idle) { return; }
-            if (_config.Charge <= 0) { Say("Нет электричества. Зарядите батарейку."); OpenPlant(); return; }
+            if (!_config.Plain && _config.Charge <= 0) { Say("Нет электричества. Зарядите батарейку."); OpenPlant(); return; }
             SaveConfig();
             string invalid = _config.Validate();
             if (invalid != null) { Say(invalid); return; }
@@ -904,10 +922,10 @@ namespace VmLootApp
         {
             double passed = Math.Min(1, _tick.Elapsed.TotalSeconds);
             _tick.Restart();
+            if (!_atPlant && !_config.Plain) { Spend(passed); }
             if (_mode != Mode.Running) { return; }
             UpdateRun();
-            if (_engine.Active) { Spend(passed); }
-            if (_config.Charge <= 0) { StopRun("Кончилось электричество"); return; }
+            if (!_config.Plain && _config.Charge <= 0) { StopRun("Кончилось электричество"); return; }
             if (_monitor.Emergency) { StopRun("Аварийная остановка"); return; }
             if (_engine.AllFailed) { StopRun("Все ВМ отключены из-за ошибок"); return; }
             string pad = _monitor.PadLost ? "Геймпад не найден"
