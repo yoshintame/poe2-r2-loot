@@ -48,6 +48,19 @@ jobs:
             Write-Host "Embedded drawing works: $score"
             if ($score -ne 'True') { throw 'The shared drawing is not in the program.' }
           }
+      - name: Install the way a friend does
+        if: hashFiles('friend.key') != ''
+        shell: powershell
+        env:
+          LOOT_REF: ${{ github.sha }}
+        run: |
+          Remove-Item "$env:LOCALAPPDATA\PoE2-VM-Loot\shared.key"
+          irm "https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/friend.ps1" | iex
+          Start-Sleep -Seconds 3
+          $p = Get-Process PoE2-VM-Loot
+          Write-Host "Friend version title: $($p.MainWindowTitle)"
+          if ($p.MainWindowTitle -ne 'PoE2 VM Loot') { throw 'The friend version must ask for the drawing.' }
+          $p | Stop-Process -Force
       - uses: actions/upload-artifact@v4
         if: always()
         with:

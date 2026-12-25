@@ -302,7 +302,7 @@ namespace VmLootApp
             _log.Font = new Font("Consolas", 9f);
             _log.Dock = DockStyle.Fill;
             AddRow(root, _log, new RowStyle(SizeType.Percent, 22));
-            Setup(_changeKey, "Сменить рисунок", delegate { if (LockForm.Change(this, SketchKey.DefaultPath)) { Say("Секретный рисунок изменён."); } });
+            Setup(_changeKey, "Сменить рисунок", delegate { ChangeDrawing(); });
             Setup(_share, "Команда для друга", delegate { Share(); });
             _changeKey.Visible = _share.Visible = SketchKey.Embedded() == null;
             _editable.Add(_changeKey);
@@ -628,12 +628,19 @@ namespace VmLootApp
             if (_config.Music) { PlayMusic(); } else { Music.Stop(); }
         }
 
-        private void Share()
+        private void Copy(string text, string done)
         {
-            if (!File.Exists(SketchKey.DefaultPath) && !LockForm.Change(this, SketchKey.DefaultPath)) { return; }
-            try { Clipboard.SetText(SketchKey.InstallCommand(SketchKey.DefaultPath)); }
-            catch (Exception ex) { Say("Не удалось скопировать команду: " + ex.Message); return; }
-            Say("Команда скопирована, в ней ваш секретный рисунок. Отправляйте только лично.");
+            try { Clipboard.SetText(text); }
+            catch (Exception ex) { Say("Не удалось скопировать: " + ex.Message); return; }
+            Say(done);
+        }
+
+        private void Share() { Copy(SketchKey.FriendCommand, "Команда для друга скопирована. Рисунок покажите ему сами."); }
+
+        private void ChangeDrawing()
+        {
+            if (!LockForm.Change(this, SketchKey.DefaultPath)) { return; }
+            Copy(SketchKey.ToCode(SketchKey.Load(SketchKey.DefaultPath)), "Код рисунка скопирован. Он заработает у друзей, когда попадёт в файл friend.key в репозитории.");
         }
 
         private void BindKey()
