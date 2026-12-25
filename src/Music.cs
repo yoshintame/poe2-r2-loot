@@ -1,0 +1,33 @@
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Windows.Forms;
+
+namespace VmLootApp
+{
+    public static class Music
+    {
+        public const string Credit = "Музыка: Local Forecast - Elevator, Kevin MacLeod (incompetech.com), CC BY 4.0";
+
+        [DllImport("winmm.dll", CharSet = CharSet.Unicode)]
+        private static extern int mciSendString(string command, string result, int length, System.IntPtr window);
+
+        public static string DefaultPath { get { return Path.Combine(Path.GetDirectoryName(Application.ExecutablePath), "music.mp3"); } }
+
+        private static int Send(string command) { return mciSendString(command, null, 0, System.IntPtr.Zero); }
+
+        public static string Play(string path)
+        {
+            if (!File.Exists(path)) { return "нет файла music.mp3"; }
+            Stop();
+            int code = Send("open \"" + path + "\" type mpegvideo alias loot");
+            if (code == 0)
+            {
+                Send("setaudio loot volume to 500");
+                code = Send("play loot repeat");
+            }
+            return code == 0 ? null : "ошибка Windows " + code;
+        }
+
+        public static void Stop() { Send("close loot"); }
+    }
+}

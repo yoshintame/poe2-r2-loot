@@ -17,7 +17,7 @@ $sha = (Invoke-RestMethod "https://api.github.com/repos/$repo/commits/$ref" -Hea
 $short = $sha.Substring(0, 7)
 Write-Host "Скачиваю версию $short..."
 New-Item -ItemType Directory -Force $src | Out-Null
-foreach ($file in 'PoE2-R2-Loot.ps1', 'src/App.cs', 'src/Lock.cs', 'src/Skin.cs', 'src/app.manifest', 'assets/scream.png') {
+foreach ($file in 'PoE2-R2-Loot.ps1', 'src/App.cs', 'src/Lock.cs', 'src/Skin.cs', 'src/Music.cs', 'src/app.manifest', 'assets/scream.png', 'assets/music.mp3') {
     Invoke-WebRequest "https://raw.githubusercontent.com/$repo/$sha/$file" -OutFile (Join-Path $src (Split-Path $file -Leaf)) -UseBasicParsing
 }
 
@@ -46,9 +46,10 @@ Write-Host 'Собираю...'
 $new = Join-Path $dir 'new.exe'
 $out = & $csc /nologo /target:winexe /platform:x64 /optimize+ /codepage:65001 $extra "/out:$new" "/win32manifest:$(Join-Path $src 'app.manifest')" `
     /r:System.dll /r:System.Core.dll /r:System.Xml.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.Security.dll "/resource:$(Join-Path $src 'scream.png'),scream.png" "/r:$($cim.FullName)" `
-    (Join-Path $src 'Engine.cs') (Join-Path $src 'App.cs') (Join-Path $src 'Lock.cs') (Join-Path $src 'Skin.cs') (Join-Path $src 'Version.cs')
+    (Join-Path $src 'Engine.cs') (Join-Path $src 'App.cs') (Join-Path $src 'Lock.cs') (Join-Path $src 'Skin.cs') (Join-Path $src 'Music.cs') (Join-Path $src 'Version.cs')
 if ($LASTEXITCODE -ne 0) { $out | Write-Host; throw 'Сборка не удалась. Пришлите текст выше.' }
 Move-Item $new $exe -Force
+Move-Item (Join-Path $src 'music.mp3') (Join-Path $dir 'music.mp3') -Force
 Remove-Item $src -Recurse -Force
 
 $link = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path ([Environment]::GetFolderPath('Desktop')) 'PoE2 VM Loot.lnk'))

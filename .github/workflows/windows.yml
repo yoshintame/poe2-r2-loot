@@ -17,7 +17,8 @@ jobs:
           Start-Sleep -Seconds 8
           $p = Get-Process PoE2-VM-Loot
           Write-Host "Title: $($p.MainWindowTitle)"
-          if ($p.MainWindowTitle -notmatch 'PoE2 VM Loot') { throw 'The window did not open.' }
+          if ($p.MainWindowTitle -notmatch 'PoE2 VM Loot \(') { throw 'The normal version must open without a drawing.' }
+          if ((Get-Item "$env:LOCALAPPDATA\PoE2-VM-Loot\music.mp3").Length -lt 1MB) { throw 'No music.' }
           [void]$p.CloseMainWindow()
           if (-not $p.WaitForExit(8000)) { throw 'The app did not close.' }
           if (Test-Path "$env:LOCALAPPDATA\PoE2-VM-Loot\src") { throw 'Sources were left behind.' }
@@ -38,7 +39,10 @@ jobs:
             $env:LOOT_KEY = $key
             Get-Content -Raw -Encoding UTF8 .\install.ps1 | iex
             Start-Sleep -Seconds 3
-            Get-Process PoE2-VM-Loot | Stop-Process -Force
+            $p = Get-Process PoE2-VM-Loot
+            Write-Host "Shared version title: $($p.MainWindowTitle)"
+            if ($p.MainWindowTitle -ne 'PoE2 VM Loot') { throw 'The shared version must ask for the drawing.' }
+            $p | Stop-Process -Force
             Start-Sleep -Seconds 1
             $score = powershell -NoProfile -Command "[void][Reflection.Assembly]::LoadFrom('$exe'); [VmLootApp.SketchKey]::Match([VmLootApp.SketchKey]::Embedded(), [VmLootApp.Sketch]::Parse('0,100 0,250 200,250 200,100 0,100|0,100 100,0 200,100')) -ge 0.9"
             Write-Host "Embedded drawing works: $score"

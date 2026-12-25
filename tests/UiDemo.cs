@@ -27,7 +27,12 @@ public static class UiDemo
         Application.EnableVisualStyles();
         if (args.Length > 2)
         {
-            while (LockForm.Unlock(args[2])) { Console.WriteLine("UNLOCKED"); }
+            if (!LockForm.Change(null, args[2])) { return; }
+            Console.WriteLine("SAVED");
+            using (LockForm f = new LockForm(null, SketchKey.Load(args[2])))
+            {
+                if (f.ShowDialog() == DialogResult.OK) { Console.WriteLine("UNLOCKED"); }
+            }
             return;
         }
         Application.Run(new MainForm(args[0]));
