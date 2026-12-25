@@ -10,10 +10,13 @@ $config = Join-Path $env:APPDATA 'telefon'
 $oldDir = Join-Path $env:LOCALAPPDATA 'PoE2-VM-Loot'
 $oldConfig = Join-Path $env:APPDATA 'PoE2-VM-Loot'
 
-if (Get-Process -Name 'telefon', 'PoE2-VM-Loot' -ErrorAction SilentlyContinue) {
-    Write-Host 'Программа сейчас открыта. Закройте её и запустите команду ещё раз.' -ForegroundColor Yellow
-    return
+$isOpen = {
+    if (Get-Process -Name 'telefon', 'PoE2-VM-Loot' -ErrorAction SilentlyContinue) {
+        Write-Host 'Программа сейчас открыта. Закройте её и запустите команду ещё раз.' -ForegroundColor Yellow
+        $true
+    }
 }
+if (& $isOpen) { return }
 
 $ref = if ($env:LOOT_REF) { $env:LOOT_REF } else { 'main' }
 $sha = (Invoke-RestMethod "https://api.github.com/repos/$repo/commits/$ref" -Headers @{ 'User-Agent' = 'installer' }).sha
@@ -62,16 +65,24 @@ $out = & $csc /nologo /target:winexe /platform:x64 /optimize+ /codepage:65001 $e
     /r:System.dll /r:System.Core.dll /r:System.Xml.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.Security.dll "/resource:$(Join-Path $src 'scream.png'),scream.png" "/r:$($cim.FullName)" `
     (Join-Path $src 'Engine.cs') (Join-Path $src 'App.cs') (Join-Path $src 'Lock.cs') (Join-Path $src 'Skin.cs') (Join-Path $src 'Music.cs') (Join-Path $src 'Game.cs') (Join-Path $src 'Power.cs') (Join-Path $src 'Alarm.cs') (Join-Path $src 'Version.cs')
 if ($LASTEXITCODE -ne 0) { $out | Write-Host; throw 'Сборка не удалась. Пришлите текст выше.' }
+if (& $isOpen) {
+    Remove-Item $new, $src -Recurse -Force
+    return
+}
 Move-Item $new $exe -Force
 foreach ($track in 'music.mp3', 'tension.mp3', 'happy.mp3') { Move-Item (Join-Path $src $track) (Join-Path $dir $track) -Force }
 Remove-Item $src -Recurse -Force
 
-if ((Test-Path $oldConfig) -and -not (Test-Path $config)) {
-    $copy = "$config.new"
-    if (Test-Path $copy) { Remove-Item $copy -Recurse -Force }
-    Copy-Item $oldConfig $copy -Recurse
-    Move-Item $copy $config
-    Write-Host 'Настройки перенесены из PoE2 VM Loot.'
+$moved = Join-Path $oldConfig 'moved-to-telefon'
+if ((Test-Path $oldConfig) -and -not (Test-Path $moved)) {
+    if (-not (Test-Path $config)) {
+        $copy = "$config.new"
+        if (Test-Path $copy) { Remove-Item $copy -Recurse -Force }
+        Copy-Item $oldConfig $copy -Recurse
+        Move-Item $copy $config
+        Write-Host 'Настройки перенесены из PoE2 VM Loot.'
+    }
+    New-Item -ItemType File $moved | Out-Null
 }
 
 $desktop = [Environment]::GetFolderPath('Desktop')
