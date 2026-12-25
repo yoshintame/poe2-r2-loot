@@ -1130,18 +1130,24 @@ function Invoke-R2Calibration($Pads, $Monitor) {
 
     Write-Host '  Нажмите R2 до упора и держите...' -ForegroundColor Yellow
     $pick = -1
+    $first = -1
+    $window = $null
     $sw = [Diagnostics.Stopwatch]::StartNew()
     while ($pick -lt 0) {
         if ($Monitor.Emergency) { throw 'Аварийная остановка.' }
-        if ($sw.Elapsed.TotalSeconds -gt 30) {
+        if ($first -lt 0 -and $sw.Elapsed.TotalSeconds -gt 30) {
             throw 'R2 не обнаружена за 30 секунд. Проверьте подключение; HidHide может скрывать геймпад от PowerShell.'
         }
         # Физический DualShock/DualSense важнее виртуального Xbox-геймпада от Steam или DS4Windows
         $order = @(0..($Pads.Count - 1) | Sort-Object { -not $Pads[$_].IsPhysicalSony }, { $_ })
         foreach ($i in $order) {
             $base = [Math]::Max(0, $rest[$i])
-            if ($base -lt 100 -and $Pads[$i].ReadR2() -ge $base + 80) { $pick = $i; break }
+            if ($base -lt 100 -and $Pads[$i].ReadR2() -ge $base + 80) {
+                if ($Pads[$i].IsPhysicalSony) { $pick = $i; break }
+                if ($first -lt 0) { $first = $i; $window = [Diagnostics.Stopwatch]::StartNew() }
+            }
         }
+        if ($pick -lt 0 -and $first -ge 0 -and $window.ElapsedMilliseconds -ge 150) { $pick = $first }
         Start-Sleep -Milliseconds 10
     }
     Start-Sleep -Milliseconds 300
