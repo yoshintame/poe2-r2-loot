@@ -2,7 +2,7 @@
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-script="${SCRIPT:-$here/../PoE2-R2-Loot.ps1}"
+script="${SCRIPT:-$here/../telefon.ps1}"
 filter="${1:-}"
 
 if ! command -v mcs >/dev/null || ! command -v pwsh >/dev/null; then

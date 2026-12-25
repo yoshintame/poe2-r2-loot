@@ -32,7 +32,7 @@ namespace VmLootApp
             get
             {
                 string root = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
-                return Path.Combine(Path.Combine(root, "PoE2-VM-Loot"), "settings.xml");
+                return Path.Combine(Path.Combine(root, "telefon"), "settings.xml");
             }
         }
 
@@ -284,7 +284,7 @@ namespace VmLootApp
         {
             object[] info = Assembly.GetExecutingAssembly().GetCustomAttributes(typeof(AssemblyInformationalVersionAttribute), false);
             string version = info.Length > 0 ? ((AssemblyInformationalVersionAttribute)info[0]).InformationalVersion : "dev";
-            Text = "PoE2 VM Loot (" + version + ")";
+            Text = "telefon (" + version + ")";
             Font = new Font("Segoe UI", 9.75f);
             AutoScaleDimensions = new SizeF(96, 96);
             AutoScaleMode = AutoScaleMode.Dpi;
@@ -973,9 +973,9 @@ namespace VmLootApp
         public static void Main()
         {
             bool first;
-            using (Mutex mutex = new Mutex(true, "PoE2-VM-Loot", out first))
+            using (Mutex mutex = new Mutex(true, "telefon", out first))
             {
-                if (!first) { MessageBox.Show("Программа уже запущена.", "PoE2 VM Loot"); return; }
+                if (!first) { MessageBox.Show("Программа уже запущена.", "telefon"); return; }
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
                 if (!LockForm.Unlock()) { return; }

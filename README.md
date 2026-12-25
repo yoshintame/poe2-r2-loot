@@ -1,4 +1,4 @@
-# PoE2 VM Loot
+# telefon
 
 Пока удерживается кнопка геймпада, программа повторно нажимает клавишу в выбранных ВМ Hyper-V.
 
@@ -9,7 +9,7 @@
 Откройте PowerShell и выполните:
 
 ```powershell
-irm https://raw.githubusercontent.com/yoshintame/poe2-r2-loot/main/install.ps1 | iex
+irm https://raw.githubusercontent.com/yoshintame/telefon/main/install.ps1 | iex
 ```
 
 Команда скачивает последнюю версию, собирает её на вашем ПК, кладёт ярлык на рабочий стол и запускает программу. Для обновления закройте программу и выполните ту же команду. Нужны Windows 10 или 11 с Hyper-V и права администратора.
@@ -17,7 +17,7 @@ irm https://raw.githubusercontent.com/yoshintame/poe2-r2-loot/main/install.ps1 |
 ## Версия для друга
 
 ```powershell
-irm https://raw.githubusercontent.com/yoshintame/poe2-r2-loot/main/friend.ps1 | iex
+irm https://raw.githubusercontent.com/yoshintame/telefon/main/friend.ps1 | iex
 ```
 
 Эта версия при каждом запуске требует нарисовать секретный рисунок, совпадение от 85%. Место и размер не важны. Вместо рисунка можно выиграть в мини-игре: накормить гусеничку 15 яблочками. Рисунок лежит в `friend.key`: он сжат, но не зашифрован, это защита от любопытных.
@@ -36,7 +36,7 @@ irm https://raw.githubusercontent.com/yoshintame/poe2-r2-loot/main/friend.ps1 | 
 
 Ctrl+Shift+F11 аварийно останавливает нажатия. Если клавиша в ВМ осталась нажатой, выберите «Отпустить клавишу».
 
-`PoE2-R2-Loot.ps1` это консольный вариант и одновременно исходник движка, из которого собирается программа.
+`telefon.ps1` это консольный вариант и одновременно исходник движка, из которого собирается программа.
 
 ## Музыка
 
