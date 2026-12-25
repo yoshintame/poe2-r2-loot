@@ -4,7 +4,7 @@ using System.Linq;
 using System.Media;
 using System.Text;
 
-namespace VmLootApp
+namespace TelefonApp
 {
     public static class Alarm
     {

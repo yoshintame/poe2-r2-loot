@@ -15,7 +15,7 @@ function Assert-Throws([scriptblock]$Body, [string]$Pattern) {
 }
 
 [void][Reflection.Assembly]::LoadFrom($Assembly)
-$guard = [VmLootV1.CloseGuard].GetField('_handler', [Reflection.BindingFlags]'NonPublic,Static')
+$guard = [TelefonV1.CloseGuard].GetField('_handler', [Reflection.BindingFlags]'NonPublic,Static')
 $guard.SetValue($null, [Management.Automation.LanguagePrimitives]::ConvertTo({ param($t) $false }, $guard.FieldType))
 
 $text = [IO.File]::ReadAllText($Script)
@@ -23,7 +23,7 @@ $tokens = $null; $parseErrors = $null
 $ast = [Management.Automation.Language.Parser]::ParseInput($text, [ref]$tokens, [ref]$parseErrors)
 $functions = $ast.FindAll({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] }, $false)
 foreach ($f in $functions) {
-    . ([scriptblock]::Create($f.Extent.Text.Replace('[VmLootV1.Native]::ForegroundProcess()', "'stub'")))
+    . ([scriptblock]::Create($f.Extent.Text.Replace('[TelefonV1.Native]::ForegroundProcess()', "'stub'")))
 }
 
 $KeyCode = 0x39; $HoldMinMs = 100; $HoldMaxMs = 200
@@ -236,7 +236,7 @@ Test-Case '-Test: Ctrl+C retries the release and reports a stuck key' {
                 function Write-Host($Object, $ForegroundColor) { [void]$Lines.Add("$Object") }
                 $KeyCode = 0x39; $HoldMinMs = 2000; $HoldMaxMs = 2000
                 Test-KeyboardApi $Machine ([pscustomobject]@{ Emergency = $false })
-            }).AddArgument((@($functions | ForEach-Object { $_.Extent.Text }) -join "`n").Replace('[VmLootV1.Native]::ForegroundProcess()', "'stub'")).AddArgument($vm1).AddArgument($lines)
+            }).AddArgument((@($functions | ForEach-Object { $_.Extent.Text }) -join "`n").Replace('[TelefonV1.Native]::ForegroundProcess()', "'stub'")).AddArgument($vm1).AddArgument($lines)
             [void]$shell.BeginInvoke()
             $sw = [Diagnostics.Stopwatch]::StartNew()
             while (-not $vm1.Fake.Down -and $sw.ElapsedMilliseconds -lt 5000) { Start-Sleep -Milliseconds 10 }
@@ -333,7 +333,7 @@ $parameter = $ast.ParamBlock.Parameters | Where-Object { $_.Name.VariablePath.Us
 $allowed = @(($parameter.Attributes | Where-Object { $_.TypeName.Name -eq 'ValidateSet' }).PositionalArguments | ForEach-Object { $_.Value })
 Test-Case '-Button: every allowed value has a source mapping and a Russian name' {
     Assert-True ($allowed.Count -eq 15) "values $($allowed.Count)"
-    Assert-True (-not (Compare-Object $allowed ([Enum]::GetNames([VmLootV1.PadButton])))) 'ValidateSet and PadButton differ'
+    Assert-True (-not (Compare-Object $allowed ([Enum]::GetNames([TelefonV1.PadButton])))) 'ValidateSet and PadButton differ'
     $names = @($allowed | ForEach-Object { (Get-ButtonText $_).Name })
     Assert-True (@($names | Where-Object { $_ } | Select-Object -Unique).Count -eq 15) "names $names"
     Assert-True ((Get-ButtonText 'dpadleft').Object -ceq 'стрелку влево') 'case or grammar'
@@ -343,11 +343,11 @@ Test-Case '-Button: an invalid value is rejected' {
     foreach ($bad in 'L2', 'Up', '', '1') { Assert-Throws { & $copy -ListVM -Button $bad } "'Button'" }
 }
 
-$main = $patched.Replace('New-Object VmLootV1.InputMonitor', 'New-FakeMonitor').Replace('[VmLootV1.Pads]::FindAll($Button)', 'Get-FakePad $Button').Replace('[VmLootV1.AnyPad]::new($pads)', '(Get-FakeAny $pads)')
+$main = $patched.Replace('New-Object TelefonV1.InputMonitor', 'New-FakeMonitor').Replace('[TelefonV1.Pads]::FindAll($Button)', 'Get-FakePad $Button').Replace('[TelefonV1.AnyPad]::new($pads)', '(Get-FakeAny $pads)')
 $main = $main.Replace('$Host.UI.RawUI.WindowTitle = "', '$global:title = "')
 $mainCopy = Join-Path ([IO.Path]::GetDirectoryName($Assembly)) 'main.ps1'
 [IO.File]::WriteAllText($mainCopy, $main, (New-Object Text.UTF8Encoding($true)))
-function Get-FakePad([VmLootV1.PadButton]$Button) {
+function Get-FakePad([TelefonV1.PadButton]$Button) {
     $global:asked = $Button
     $global:padClock = [Diagnostics.Stopwatch]::StartNew()
     $p = New-Pad 'pad' $false 100
@@ -388,7 +388,7 @@ Test-Case '-Button: a full start uses DPadUp by default and R2 on request' {
 Test-Case '-PadTest: prints changes and needs no VM' {
     function Get-PnpDevice { [CmdletBinding()] param([switch]$PresentOnly) [pscustomobject]@{ FriendlyName = 'Xbox pad'; InstanceId = 'HID\VID_045E&IG_00' } }
     $source = ($functions | Where-Object { $_.Name -eq 'Invoke-PadTest' }).Extent.Text
-    $source = $source.Replace('[VmLootV1.Native]::ForegroundProcess()', "'game'").Replace("[VmLootV1.Pads]::FindAll('DPadUp')", '$fakes').Replace('-lt 30 -and', '-lt 1 -and')
+    $source = $source.Replace('[TelefonV1.Native]::ForegroundProcess()', "'game'").Replace("[TelefonV1.Pads]::FindAll('DPadUp')", '$fakes').Replace('-lt 30 -and', '-lt 1 -and')
     . ([scriptblock]::Create($source))
     $global:padClock = [Diagnostics.Stopwatch]::StartNew()
     $live = [pscustomobject]@{ Name = 'live' }

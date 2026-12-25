@@ -4,7 +4,7 @@ using System.Diagnostics;
 using System.Linq;
 using System.Reflection;
 using System.Threading;
-using VmLootV1;
+using TelefonV1;
 
 public sealed class FakeVm
 {
@@ -481,7 +481,7 @@ public static class Tests
 
     private static object Guard(FakePort port)
     {
-        Type type = typeof(Engine).Assembly.GetType("VmLootV1.GuardedKeyPort");
+        Type type = typeof(Engine).Assembly.GetType("TelefonV1.GuardedKeyPort");
         Check(type != null, "GuardedKeyPort is missing");
         return Activator.CreateInstance(type, port);
     }

@@ -8,7 +8,7 @@ using System.Media;
 using System.Text;
 using System.Windows.Forms;
 
-namespace VmLootApp
+namespace TelefonApp
 {
     public static class Power
     {

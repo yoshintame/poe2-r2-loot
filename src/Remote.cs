@@ -6,7 +6,7 @@ using System.Linq;
 using System.Net;
 using System.Windows.Forms;
 
-namespace VmLootApp
+namespace TelefonApp
 {
     public static class Remote
     {
@@ -76,7 +76,7 @@ namespace VmLootApp
             ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
             HttpWebRequest request = (HttpWebRequest)WebRequest.Create(address);
             request.Timeout = request.ReadWriteTimeout = TimeoutMs;
-            request.UserAgent = "loot";
+            request.UserAgent = "telefon";
             if (File.Exists(local)) { request.IfModifiedSince = File.GetLastWriteTime(local); }
             try
             {

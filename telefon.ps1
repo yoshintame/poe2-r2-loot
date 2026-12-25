@@ -84,7 +84,7 @@ using Microsoft.Management.Infrastructure;
 using Microsoft.Management.Infrastructure.Options;
 using Microsoft.Win32.SafeHandles;
 
-namespace VmLootV1
+namespace TelefonV1
 {
     // ---------------------------------------------------------------- клавиатура ВМ
 
@@ -1191,7 +1191,7 @@ function Invoke-ReleaseOnly($Machines, [string[]]$Names) {
         if (-not $m.Running) { Write-Host "$($m.Name): ВМ не запущена, пропущена." -ForegroundColor Yellow; continue }
         $port = $null
         try {
-            $port = New-Object VmLootV1.CimKeyPort($m.Id, [uint32]$KeyCode)
+            $port = New-Object TelefonV1.CimKeyPort($m.Id, [uint32]$KeyCode)
             $code = $port.Release()
             if ($code -ne 0) { throw "ReleaseKey вернул код $code" }
             Write-Host "$($m.Name): клавиша отпущена." -ForegroundColor Green
@@ -1230,17 +1230,17 @@ function Test-KeyboardApi($Machine, $Monitor) {
     Write-Host '  3. Вернитесь в это окно и нажмите Enter.'
     [void](Read-Host)
 
-    $foreground = [VmLootV1.Native]::ForegroundProcess()
+    $foreground = [TelefonV1.Native]::ForegroundProcess()
     if ($foreground -eq 'vmconnect') { throw 'Активно окно VMConnect. Сверните его и повторите тест.' }
     $windows = @(Get-Process -Name vmconnect -ErrorAction SilentlyContinue).Count
     Write-Host "  Активный процесс: $foreground. Открытых окон VMConnect: $windows."
 
-    $port = New-Object VmLootV1.GuardedKeyPort((New-Object VmLootV1.CimKeyPort($Machine.Id, [uint32]$KeyCode)))
+    $port = New-Object TelefonV1.GuardedKeyPort((New-Object TelefonV1.CimKeyPort($Machine.Id, [uint32]$KeyCode)))
     $ok = 0
     $failure = $null
     $interrupted = $true
     try {
-        [VmLootV1.CloseGuard]::Protect($port)
+        [TelefonV1.CloseGuard]::Protect($port)
         for ($i = 1; $i -le 5; $i++) {
             if ($Monitor.Emergency) { throw 'Аварийная остановка.' }
             $hold = Get-Random -Minimum $HoldMinMs -Maximum ($HoldMaxMs + 1)
@@ -1272,7 +1272,7 @@ function Test-KeyboardApi($Machine, $Monitor) {
             $stuck = "ВМ '$($Machine.Name)': клавиша может оставаться нажатой ($stuck). Запустите скрипт с -ReleaseOnly."
             if ($interrupted) { Write-Host "  $stuck" -ForegroundColor Red }
         }
-        [VmLootV1.CloseGuard]::Clear()
+        [TelefonV1.CloseGuard]::Clear()
         $port.Dispose()
     }
     if ($failure -or $stuck) { throw "$failure $stuck".Trim() }
@@ -1378,7 +1378,7 @@ function Invoke-PadTest {
         Select-Object -ExpandProperty ProcessName -Unique)
     Write-Host ('  Программы для геймпада: ' + $(if ($apps.Count) { $apps -join ', ' } else { 'не найдены' }))
 
-    $sources = [VmLootV1.Pads]::FindAll('DPadUp')
+    $sources = [TelefonV1.Pads]::FindAll('DPadUp')
     $last = @{}
     foreach ($s in $sources) {
         $last[$s.Name] = $s.Raw()
@@ -1395,7 +1395,7 @@ function Invoke-PadTest {
             if ($raw -ne $last[$s.Name]) {
                 $last[$s.Name] = "$raw"
                 $lines++
-                Write-Host ('  {0,5:N1} с, окно {1}: {2}: {3}' -f $sw.Elapsed.TotalSeconds, [VmLootV1.Native]::ForegroundProcess(), $s.Name, $raw)
+                Write-Host ('  {0,5:N1} с, окно {1}: {2}: {3}' -f $sw.Elapsed.TotalSeconds, [TelefonV1.Native]::ForegroundProcess(), $s.Name, $raw)
             }
         }
         Start-Sleep -Milliseconds 5
@@ -1417,7 +1417,7 @@ try {
         throw 'Запустите PowerShell от имени администратора: без этого Hyper-V не даёт доступ к клавиатуре ВМ.'
     }
 
-    if (-not ('VmLootV1.Engine' -as [type])) {
+    if (-not ('TelefonV1.Engine' -as [type])) {
         $cimAssembly = [Microsoft.Management.Infrastructure.CimSession].Assembly.Location
         Add-Type -TypeDefinition $source -Language CSharp -ReferencedAssemblies $cimAssembly
     }
@@ -1444,31 +1444,31 @@ try {
     $names = [string[]]@($selected | ForEach-Object { $_.Name })
     $ids = [string[]]@($selected | ForEach-Object { $_.Id })
 
-    $monitor = New-Object VmLootV1.InputMonitor
+    $monitor = New-Object TelefonV1.InputMonitor
     $monitor.Start()
 
     if ($Test) { Test-KeyboardApi $selected[0] $monitor }
 
-    $pads = [VmLootV1.Pads]::FindAll($Button)
+    $pads = [TelefonV1.Pads]::FindAll($Button)
     $anyPad = $null
     if ($Button -eq 'R2') { $calibration = Invoke-Calibration $pads $monitor $Button }
     else {
         $visible = @($pads | Where-Object { $_.Read() -ge 0 } | ForEach-Object { $_.Name })
         if ($visible.Count) { Write-Host ('  Геймпады: ' + ($visible -join '; ')) }
         else { Write-Host '  Геймпад пока не виден. Подключите его или запустите проверку: -PadTest' -ForegroundColor Yellow }
-        $anyPad = [VmLootV1.AnyPad]::new($pads)
+        $anyPad = [TelefonV1.AnyPad]::new($pads)
         $calibration = [pscustomobject]@{ Pad = $anyPad; On = 128; Off = 127 }
     }
     $buttonText = Get-ButtonText $Button
 
-    $settings = New-Object VmLootV1.Settings
+    $settings = New-Object TelefonV1.Settings
     $settings.HoldMin = $HoldMinMs; $settings.HoldMax = $HoldMaxMs
     $settings.StaggerMin = $StaggerMinMs; $settings.StaggerMax = $StaggerMaxMs
     $settings.GapMin = $GapMinMs; $settings.GapMax = $GapMaxMs
     $settings.CutHoldOnRelease = [bool]$CutHoldOnRelease
 
-    $engine = [VmLootV1.Engine]::ForHyperV($names, $ids, [uint32]$KeyCode, $settings)
-    [VmLootV1.CloseGuard]::Protect($engine)
+    $engine = [TelefonV1.Engine]::ForHyperV($names, $ids, [uint32]$KeyCode, $settings)
+    [TelefonV1.CloseGuard]::Protect($engine)
     $engine.Start()
     $monitor.Attach($engine)
     $monitor.Watch($calibration.Pad, $calibration.On, $calibration.Off)
@@ -1511,7 +1511,7 @@ finally {
     # Выполняется и при Ctrl+C
     if ($engine) {
         $stuck = @($engine.Stop())
-        [VmLootV1.CloseGuard]::Clear()
+        [TelefonV1.CloseGuard]::Clear()
         while ($null -ne ($line = $engine.NextLog())) { Write-Host "  $line" -ForegroundColor Yellow }
         if ($stuck.Count -gt 0) {
             Write-Host ('Не подтверждено отпускание клавиши: ' + ($stuck -join ', ') + '. Запустите скрипт с -ReleaseOnly.') -ForegroundColor Red

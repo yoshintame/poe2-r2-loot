@@ -11,7 +11,7 @@ jobs:
       - name: Install and start the app the way a user does
         shell: powershell
         env:
-          LOOT_REF: ${{ github.sha }}
+          TELEFON_REF: ${{ github.sha }}
         run: |
           irm "https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/install.ps1" | iex
           Start-Sleep -Seconds 8
@@ -31,12 +31,12 @@ jobs:
       - name: Install with a shared drawing, then update without it
         shell: powershell
         env:
-          LOOT_REF: ${{ github.sha }}
+          TELEFON_REF: ${{ github.sha }}
         run: |
           $exe = "$env:LOCALAPPDATA\telefon\telefon.exe"
-          $code = powershell -NoProfile -Command "[void][Reflection.Assembly]::LoadFrom('$exe'); [VmLootApp.SketchKey]::ToCode([VmLootApp.Sketch[]]@([VmLootApp.Sketch]::Parse('0,100 0,250 200,250 200,100 0,100|0,100 100,0 200,100')))"
+          $code = powershell -NoProfile -Command "[void][Reflection.Assembly]::LoadFrom('$exe'); [TelefonApp.SketchKey]::ToCode([TelefonApp.Sketch[]]@([TelefonApp.Sketch]::Parse('0,100 0,250 200,250 200,100 0,100|0,100 100,0 200,100')))"
           foreach ($key in $code, '') {
-            $env:LOOT_KEY = $key
+            $env:TELEFON_KEY = $key
             Get-Content -Raw -Encoding UTF8 .\install.ps1 | iex
             Start-Sleep -Seconds 3
             $p = Get-Process telefon
@@ -44,7 +44,7 @@ jobs:
             if ($p.MainWindowTitle -ne 'telefon') { throw 'The shared version must ask for the drawing.' }
             $p | Stop-Process -Force
             Start-Sleep -Seconds 1
-            $score = powershell -NoProfile -Command "[void][Reflection.Assembly]::LoadFrom('$exe'); [VmLootApp.SketchKey]::Match([VmLootApp.SketchKey]::Embedded(), [VmLootApp.Sketch]::Parse('0,100 0,250 200,250 200,100 0,100|0,100 100,0 200,100')) -ge 0.9"
+            $score = powershell -NoProfile -Command "[void][Reflection.Assembly]::LoadFrom('$exe'); [TelefonApp.SketchKey]::Match([TelefonApp.SketchKey]::Embedded(), [TelefonApp.Sketch]::Parse('0,100 0,250 200,250 200,100 0,100|0,100 100,0 200,100')) -ge 0.9"
             Write-Host "Embedded drawing works: $score"
             if ($score -ne 'True') { throw 'The shared drawing is not in the program.' }
           }
@@ -52,7 +52,7 @@ jobs:
         if: hashFiles('friend.key') != ''
         shell: powershell
         env:
-          LOOT_REF: ${{ github.sha }}
+          TELEFON_REF: ${{ github.sha }}
         run: |
           Remove-Item "$env:LOCALAPPDATA\telefon\shared.key"
           irm "https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/friend.ps1" | iex

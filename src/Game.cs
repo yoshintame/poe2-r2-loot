@@ -10,7 +10,7 @@ using System.Text;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 
-namespace VmLootApp
+namespace TelefonApp
 {
     public sealed class CaterpillarWorld
     {
