@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
+using System.Linq;
 using VmLootApp;
 
 public static class SketchTests
@@ -139,7 +140,8 @@ public static class SketchTests
         Check("no alarm in between", Alarm.Crossed(100, 20.1) || Alarm.Crossed(20, 10.1) || Alarm.Crossed(0, 0) || Alarm.Crossed(4, 24) ? 0 : 1, true);
         double charge = 100;
         int rang = 0;
-        while (charge > 0) { double next = Power.Drain(charge, 0.1); if (Alarm.Crossed(charge, next)) { rang++; } charge = next; }
+        while (charge > 0) { double next = Power.Drain(charge, 1); if (Alarm.Crossed(charge, next)) { rang++; } charge = next; }
+        Check("a full charge lasts three hours", Math.Abs(Power.Drain(100, 3 * 3600)) < 0.001 && Power.Drain(100, 3600) > 66 ? 1 : 0, true);
         Check("four alarms per discharge", rang == 4 ? 1 : 0, true);
         string folder = Path.Combine(Path.GetTempPath(), "alarm-" + Guid.NewGuid());
         Directory.CreateDirectory(folder);
@@ -156,6 +158,68 @@ public static class SketchTests
         Check("back to the siren", Alarm.Custom(folder) == null ? 1 : 0, true);
         Directory.Delete(folder, true);
     }
+
+    private static bool Refused(string link)
+    {
+        try { Remote.Normalize(link); return false; } catch (FormatException) { return true; }
+    }
+
+    private static void RemoteFiles()
+    {
+        Check("link is normalised", Remote.Normalize(" https://a.b/x ") == "https://a.b/x/" && Remote.Normalize("https://a.b/x//") == "https://a.b/x/" && Remote.Normalize(null) == "" ? 1 : 0, true);
+        Check("bad links are refused", Refused("http://a.b/x") && Refused("file:///c:/x") && Refused("a.b/x") && Refused("https://a.b/x?y=1") ? 1 : 0, true);
+        string folder = Path.Combine(Path.GetTempPath(), "remote-" + Guid.NewGuid()), asked = "";
+        string alarm = Remote.Local(folder, Remote.AlarmSound), music = Remote.Local(folder, Remote.Background);
+        DateTime stamp = new DateTime(2026, 12, 1, 10, 0, 0, DateTimeKind.Utc);
+        string body = "one";
+        bool there = true;
+        System.Net.HttpListener server = new System.Net.HttpListener();
+        server.Prefixes.Add("http://127.0.0.1:18777/");
+        server.Start();
+        System.Threading.Thread thread = new System.Threading.Thread(delegate()
+        {
+            try
+            {
+                while (true)
+                {
+                    System.Net.HttpListenerContext c = server.GetContext();
+                    string path = c.Request.Url.AbsolutePath, since = c.Request.Headers["If-Modified-Since"];
+                    asked += path + " ";
+                    c.Response.ContentType = path.Contains("game") ? "text/html" : "audio/mpeg";
+                    c.Response.AddHeader("Last-Modified", stamp.ToString("R"));
+                    if (path == "/k/audio/lock-music.mp3" || (path == "/k/audio/kesha.mp3" && !there)) { c.Response.StatusCode = 404; }
+                    else if (since != null && DateTime.Parse(since).ToUniversalTime() >= stamp) { c.Response.StatusCode = 304; }
+                    else { byte[] b = Encoding(body); c.Response.OutputStream.Write(b, 0, b.Length); }
+                    c.Response.Close();
+                }
+            }
+            catch (Exception) { }
+        });
+        thread.IsBackground = true;
+        thread.Start();
+        string url = Remote.Normalize("http://127.0.0.1:18777/k");
+        Remote.Result r = Remote.Check(url, folder);
+        Remote.Apply(r, folder);
+        Check("fixed paths are asked", Remote.Files.All(delegate(string f) { return asked.Contains("/k/" + f + " "); }) ? 1 : 0, true);
+        Check("found sounds are saved, a web page is not", File.ReadAllText(alarm) == "one" && File.Exists(music) && !File.Exists(Remote.Local(folder, Remote.GameMusic)) && r.Problem != null && r.Found.Count == 2 ? 1 : 0, true);
+        r = Remote.Check(url, folder);
+        Check("nothing is downloaded twice", r.Changes.Count == 0 && r.Found.Count == 2 ? 1 : 0, true);
+        body = "two"; stamp = stamp.AddHours(1);
+        Remote.Apply(Remote.Check(url, folder), folder);
+        Check("a new version replaces the old one", File.ReadAllText(alarm) == "two" ? 1 : 0, true);
+        there = false;
+        Remote.Apply(Remote.Check(url, folder), folder);
+        Check("a removed sound goes away, the rest stays", !File.Exists(alarm) && File.Exists(music) ? 1 : 0, true);
+        server.Stop();
+        r = Remote.Check(url, folder);
+        Remote.Apply(r, folder);
+        Check("sounds stay when the server is down", File.Exists(music) && r.Problem != null ? 1 : 0, true);
+        Remote.Apply(Remote.Check("", folder), folder);
+        Check("no link brings built-in sounds back", !File.Exists(music) ? 1 : 0, true);
+        Directory.Delete(folder, true);
+    }
+
+    private static byte[] Encoding(string text) { return System.Text.Encoding.UTF8.GetBytes(text); }
 
     private static void Caterpillar()
     {
@@ -236,6 +300,7 @@ public static class SketchTests
         if (args.Length > 0) { File.WriteAllBytes(args[0], Scream.Wave()); }
         Caterpillar();
         Alarms();
+        RemoteFiles();
         Console.WriteLine("sketch: " + _failed + " failed");
         return _failed == 0 ? 0 : 1;
     }
