@@ -1,7 +1,7 @@
 $ErrorActionPreference = 'Stop'
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
-$repo = 'yoshintame/poe2-r2-loot'
+$repo = 'yoshintame/telefon'
 $ref = if ($env:LOOT_REF) { $env:LOOT_REF } else { 'main' }
 $sha = (Invoke-RestMethod "https://api.github.com/repos/$repo/commits/$ref" -Headers @{ 'User-Agent' = 'installer' }).sha
 try { $key = Invoke-RestMethod "https://raw.githubusercontent.com/$repo/$sha/friend.key" }

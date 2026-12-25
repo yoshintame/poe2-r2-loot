@@ -202,7 +202,7 @@ namespace VmLootApp
             }
         }
 
-        public const string FriendCommand = "irm https://raw.githubusercontent.com/yoshintame/poe2-r2-loot/main/friend.ps1 | iex";
+        public const string FriendCommand = "irm https://raw.githubusercontent.com/yoshintame/telefon/main/friend.ps1 | iex";
 
         public static double Match(List<Sketch> samples, Sketch drawn)
         {
@@ -289,7 +289,7 @@ namespace VmLootApp
             System.Drawing.Rectangle[] screens = Screen.AllScreens.Select(delegate(Screen s) { return s.Bounds; }).ToArray();
             _scream = samples == null ? null : Task.Run(delegate { return new Scream(screens); });
 
-            Text = "PoE2 VM Loot";
+            Text = "telefon";
             Font = new Font("Segoe UI", 9.75f);
             AutoScaleDimensions = new SizeF(96, 96);
             AutoScaleMode = AutoScaleMode.Dpi;

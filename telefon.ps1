@@ -31,11 +31,11 @@
     При отпускании кнопки геймпада сразу отпускать и уже нажатую клавишу. По умолчанию она додерживается (не дольше HoldMaxMs).
 
 .EXAMPLE
-    powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\PoE2-R2-Loot.ps1 -Test
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\telefon.ps1 -Test
 .EXAMPLE
-    powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\PoE2-R2-Loot.ps1 -VMName "VM1,VM2,VM3"
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\telefon.ps1 -VMName "VM1,VM2,VM3"
 .EXAMPLE
-    powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\PoE2-R2-Loot.ps1 -VMName "VM1,VM2,VM3" -Button R2
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\telefon.ps1 -VMName "VM1,VM2,VM3" -Button R2
 #>
 [CmdletBinding()]
 param(
