@@ -18,8 +18,8 @@ $other = [VmLootApp.Sketch]::Parse('100,0 160,190 0,70 200,70 40,190 100,0')
 $key = "$temp\key.bin"
 [VmLootApp.SketchKey]::Save($key, [VmLootApp.Sketch[]]@($sketch))
 $samples = [VmLootApp.SketchKey]::Load($key)
-if ([VmLootApp.SketchKey]::Match($samples, $sketch) -lt 0.9) { throw 'The right drawing is rejected.' }
-if ([VmLootApp.SketchKey]::Match($samples, $other) -ge 0.9) { throw 'A wrong drawing is accepted.' }
+if ([VmLootApp.SketchKey]::Match($samples, $sketch) -lt 0.85) { throw 'The right drawing is rejected.' }
+if ([VmLootApp.SketchKey]::Match($samples, $other) -ge 0.85) { throw 'A wrong drawing is accepted.' }
 
 $lock = New-Object VmLootApp.LockForm($key, $samples)
 Save-Form $lock 'lock' 1

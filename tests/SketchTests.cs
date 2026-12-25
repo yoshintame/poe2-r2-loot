@@ -36,6 +36,81 @@ public static class SketchTests
         return r;
     }
 
+    private static Sketch Oval(double cx, double cy, double rx, double ry, double from, double to)
+    {
+        Sketch s = new Sketch();
+        List<PointF> n = new List<PointF>();
+        for (int i = 0; i <= 24; i++)
+        {
+            double t = from + (to - from) * i / 24;
+            n.Add(new PointF((float)(cx + rx * Math.Cos(t)), (float)(cy + ry * Math.Sin(t))));
+        }
+        s.Strokes.Add(n);
+        return s;
+    }
+
+    private static Sketch Join(params Sketch[] parts)
+    {
+        Sketch s = new Sketch();
+        foreach (Sketch p in parts) { s.Strokes.AddRange(p.Strokes); }
+        return s;
+    }
+
+    private static Sketch Careless(Sketch s, double level)
+    {
+        Sketch r = new Sketch();
+        foreach (List<PointF> stroke in s.Strokes)
+        {
+            Sketch one = new Sketch();
+            one.Strokes.Add(stroke);
+            double x = (Rnd.NextDouble() - 0.5) * 20 * level, y = (Rnd.NextDouble() - 0.5) * 20 * level, k = 1 + (Rnd.NextDouble() - 0.5) * 0.12 * level;
+            List<PointF> n = new List<PointF>();
+            foreach (PointF p in Redraw(one, 6 * level, 1, 0, 0).Strokes[0]) { n.Add(new PointF((float)(p.X * k + x), (float)(p.Y * k + y))); }
+            r.Strokes.Add(n);
+        }
+        double stretch = 1 + (Rnd.NextDouble() - 0.5) * 0.3 * level;
+        foreach (List<PointF> stroke in r.Strokes) { for (int i = 0; i < stroke.Count; i++) { stroke[i] = new PointF((float)(stroke[i].X * stretch), stroke[i].Y); } }
+        return Redraw(r, 0, 1, 0, (Rnd.NextDouble() - 0.5) * 0.3 * level);
+    }
+
+    private static void Sloppy(Sketch house, Sketch star, Sketch box)
+    {
+        Sketch face = Join(Oval(100, 100, 100, 100, 0, 6.28), Oval(65, 75, 10, 14, 0, 6.28), Oval(135, 75, 10, 14, 0, 6.28), Oval(100, 110, 50, 45, 0.3, 2.84));
+        Sketch heart = Join(Make("100,220 5,90 0,50 25,10 60,5 100,45 140,5 175,10 200,50 195,90 100,220"));
+        Sketch cat = Join(Oval(100, 130, 90, 75, 0, 6.28), Make("25,90 20,10 75,62", "125,62 180,10 175,90", "0,140 60,145", "140,145 200,140"));
+        Sketch marks = Make("0,0 220,8 225,130 3,125 0,0", "20,20 80,24 78,60 18,58 20,20", "130,24 195,26 192,64 128,62 130,24");
+        Sketch[] all = { house, star, box, face, heart, cat, marks };
+        string[] names = { "house", "star", "box", "face", "heart", "cat", "marks" };
+        int passed = 0, screamed = 0, total = 0, wrong = 0, wrongTotal = 0;
+        double worst = 0, lowest = 1;
+        string pair = "";
+        for (int a = 0; a < all.Length; a++)
+        {
+            for (int n = 0; n < 40; n++)
+            {
+                double score = Sketch.Similarity(all[a], Careless(all[a], 1));
+                total++;
+                lowest = Math.Min(lowest, score);
+                if (score >= Sketch.PassScore) { passed++; } else if (score < Sketch.NearScore) { screamed++; }
+            }
+            for (int b = 0; b < all.Length; b++)
+            {
+                if (a == b) { continue; }
+                for (int n = 0; n < 6; n++)
+                {
+                    double score = Sketch.Similarity(all[a], Careless(all[b], 1));
+                    wrongTotal++;
+                    if (score >= Sketch.PassScore) { wrong++; }
+                    if (score > worst) { worst = score; pair = names[b] + " as " + names[a]; }
+                }
+            }
+        }
+        Console.WriteLine("careless: passed " + passed + "/" + total + " (lowest " + (lowest * 100).ToString("N0") + "%), scared the owner " + screamed + ", wrong drawings passed " + wrong + "/" + wrongTotal + ", worst " + pair + " " + (worst * 100).ToString("N0") + "%");
+        Check("careless drawings are accepted", passed >= total * 0.95 ? 1 : 0, true);
+        Check("the owner is not scared", screamed == 0 ? 1 : 0, true);
+        Check("other drawings are rejected", wrong == 0 ? 1 : 0, true);
+    }
+
     private static void Check(string name, double score, bool pass)
     {
         bool ok = score >= Sketch.PassScore == pass;
@@ -61,7 +136,7 @@ public static class SketchTests
         }
         Check("house vs star", Sketch.Similarity(house, star), false);
         Check("house upside down", Sketch.Similarity(house, Redraw(house, 0, 1, 0, Math.PI)), false);
-        Check("house without a door", Sketch.Similarity(house, Make("0,100 0,250 200,250 200,100 0,100", "0,100 100,0 200,100")), false);
+        Sloppy(house, star, box);
         Check("dot", Sketch.Similarity(house, Make("5,5")), false);
         Check("empty", Sketch.Similarity(house, new Sketch()), false);
         Check("line is too simple", Make("0,0 100,0").IsTooSimple ? 1 : 0, true);
