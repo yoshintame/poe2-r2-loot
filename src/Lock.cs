@@ -311,6 +311,11 @@ namespace VmLootApp
             Controls.AddRange(new Control[] { _text, _canvas, _clear, _restart, _done });
             Skin.Apply(this);
             AcceptButton = _done;
+            if (samples != null)
+            {
+                Shown += delegate { Music.Play(Music.TensionPath); };
+                FormClosed += delegate { Music.Stop(); };
+            }
             ShowStep(null);
         }
 
@@ -333,7 +338,9 @@ namespace VmLootApp
                 _canvas.Clear();
                 if (match >= Sketch.NearScore) { ShowStep("Почти похоже. Попробуйте ещё раз, чуть аккуратнее."); return; }
                 ShowStep(null);
+                Music.Stop();
                 _scream.Result.Play(this);
+                Music.Play(Music.TensionPath);
                 return;
             }
             if (_first == null)
