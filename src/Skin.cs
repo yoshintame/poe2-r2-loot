@@ -6,7 +6,7 @@ using System.Drawing.Text;
 using System.Linq;
 using System.Windows.Forms;
 
-namespace VmLootApp
+namespace TelefonApp
 {
     public static class Skin
     {
@@ -351,7 +351,7 @@ namespace VmLootApp
             }
             SadGuy(g, 12, h * 0.08f, h * 0.92f);
             Cup(g, w - h * 0.72f, h * 0.2f, h * 0.72f);
-            Skin.Chrome(g, "$ LOOT $", "Arial Black", h * 0.46f, new RectangleF(0, 0, w, h * 0.72f));
+            Skin.Chrome(g, "TELEFON", "Arial Black", h * 0.46f, new RectangleF(0, 0, w, h * 0.72f));
             using (Font small = new Font("Yu Gothic UI", h * 0.115f, FontStyle.Bold, GraphicsUnit.Pixel))
             using (SolidBrush white = new SolidBrush(Color.White))
             using (StringFormat centre = new StringFormat { Alignment = StringAlignment.Center })

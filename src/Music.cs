@@ -2,7 +2,7 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
-namespace VmLootApp
+namespace TelefonApp
 {
     public static class Music
     {
@@ -24,16 +24,16 @@ namespace VmLootApp
         {
             if (!File.Exists(path)) { return "нет файла " + Path.GetFileName(path); }
             Stop();
-            int code = Send("open \"" + path + "\" type mpegvideo alias loot");
+            int code = Send("open \"" + path + "\" type mpegvideo alias telefon");
             if (code == 0)
             {
-                Send("setaudio loot volume to 500");
-                code = Send("play loot repeat");
+                Send("setaudio telefon volume to 500");
+                code = Send("play telefon repeat");
             }
             return code == 0 ? null : "ошибка Windows " + code;
         }
 
-        public static void Stop() { Send("close loot"); }
+        public static void Stop() { Send("close telefon"); }
 
         public static string PlayAlarm(string path, bool loop)
         {

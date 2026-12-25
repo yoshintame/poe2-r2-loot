@@ -11,7 +11,7 @@ jobs:
       - name: Install and start the app the way a user does
         shell: powershell
         env:
-          LOOT_REF: ${{ github.sha }}
+          TELEFON_REF: ${{ github.sha }}
         run: |
           irm "https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/install.ps1" | iex
           Start-Sleep -Seconds 8
@@ -31,12 +31,12 @@ jobs:
       - name: Install with a shared drawing, then update without it
         shell: powershell
         env:
-          LOOT_REF: ${{ github.sha }}
+          TELEFON_REF: ${{ github.sha }}
         run: |
           $exe = "$env:LOCALAPPDATA\telefon\telefon.exe"
-          $code = powershell -NoProfile -Command "[void][Reflection.Assembly]::LoadFrom('$exe'); [VmLootApp.SketchKey]::ToCode([VmLootApp.Sketch[]]@([VmLootApp.Sketch]::Parse('0,100 0,250 200,250 200,100 0,100|0,100 100,0 200,100')))"
+          $code = powershell -NoProfile -Command "[void][Reflection.Assembly]::LoadFrom('$exe'); [TelefonApp.SketchKey]::ToCode([TelefonApp.Sketch[]]@([TelefonApp.Sketch]::Parse('0,100 0,250 200,250 200,100 0,100|0,100 100,0 200,100')))"
           foreach ($key in $code, '') {
-            $env:LOOT_KEY = $key
+            $env:TELEFON_KEY = $key
             Get-Content -Raw -Encoding UTF8 .\install.ps1 | iex
             Start-Sleep -Seconds 3
             $p = Get-Process telefon
@@ -44,7 +44,7 @@ jobs:
             if ($p.MainWindowTitle -ne 'telefon') { throw 'The shared version must ask for the drawing.' }
             $p | Stop-Process -Force
             Start-Sleep -Seconds 1
-            $score = powershell -NoProfile -Command "[void][Reflection.Assembly]::LoadFrom('$exe'); [VmLootApp.SketchKey]::Match([VmLootApp.SketchKey]::Embedded(), [VmLootApp.Sketch]::Parse('0,100 0,250 200,250 200,100 0,100|0,100 100,0 200,100')) -ge 0.9"
+            $score = powershell -NoProfile -Command "[void][Reflection.Assembly]::LoadFrom('$exe'); [TelefonApp.SketchKey]::Match([TelefonApp.SketchKey]::Embedded(), [TelefonApp.Sketch]::Parse('0,100 0,250 200,250 200,100 0,100|0,100 100,0 200,100')) -ge 0.9"
             Write-Host "Embedded drawing works: $score"
             if ($score -ne 'True') { throw 'The shared drawing is not in the program.' }
           }
@@ -52,7 +52,7 @@ jobs:
         if: hashFiles('friend.key') != ''
         shell: powershell
         env:
-          LOOT_REF: ${{ github.sha }}
+          TELEFON_REF: ${{ github.sha }}
         run: |
           Remove-Item "$env:LOCALAPPDATA\telefon\shared.key"
           irm "https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/friend.ps1" | iex
@@ -63,57 +63,7 @@ jobs:
           $p | Stop-Process -Force
       - name: Update from the version with the old name
         shell: powershell
-        env:
-          LOOT_REF: ${{ github.sha }}
-        run: |
-          $app = "$env:LOCALAPPDATA\telefon"
-          $data = "$env:APPDATA\telefon"
-          $wasApp = "$env:LOCALAPPDATA\PoE2-VM-Loot"
-          $wasData = "$env:APPDATA\PoE2-VM-Loot"
-          $wasExe = "$wasApp\PoE2-VM-Loot.exe"
-          $desk = [Environment]::GetFolderPath('Desktop')
-          $wasLink = "$desk\PoE2 VM Loot.lnk"
-          New-Item -ItemType Directory $wasApp, $wasData | Out-Null
-          Copy-Item "$app\telefon.exe" $wasExe
-          Copy-Item "$app\*.mp3" $wasApp
-          Copy-Item "$desk\telefon.lnk" $wasLink
-          Set-Content "$wasData\alarm.wav" 'my alarm'
-          $sharedCode = powershell -NoProfile -Command "`$a = [Reflection.Assembly]::LoadFrom('$wasExe'); `$s = [VmLootApp.Sketch[]]@([VmLootApp.Sketch]::Parse('0,100 0,250 200,250 200,100 0,100|0,100 100,0 200,100')); [VmLootApp.SketchKey]::Save('$wasData\key.bin', `$s); `$c = New-Object VmLootApp.AppConfig; `$c.GameBest = 7; `$c.Save('$wasData\settings.xml'); [VmLootApp.SketchKey]::ToCode(`$s)"
-          [IO.File]::WriteAllText("$wasApp\shared.key", $sharedCode)
-          if (-not $sharedCode) { throw 'The old installation was not prepared.' }
-          $before = @{}
-          foreach ($name in 'settings.xml', 'key.bin', 'alarm.wav') { $before[$name] = (Get-FileHash "$wasData\$name").Hash }
-          Remove-Item $app, $data, "$desk\telefon.lnk" -Recurse -Force -ErrorAction SilentlyContinue
-          if ((Test-Path $app) -or (Test-Path $data)) { throw 'The new installation is still there.' }
-
-          $running = Start-Process $wasExe -PassThru
-          Start-Sleep -Seconds 2
-          Get-Content -Raw -Encoding UTF8 .\install.ps1 | iex
-          if ((Test-Path $app) -or -not (Test-Path $wasExe)) { throw 'The update must wait until the old version is closed.' }
-          $running | Stop-Process -Force
-          $running.WaitForExit()
-
-          Get-Content -Raw -Encoding UTF8 .\install.ps1 | iex
-          Start-Sleep -Seconds 3
-          $p = Get-Process telefon
-          Write-Host "Updated version title: $($p.MainWindowTitle)"
-          if ($p.MainWindowTitle -ne 'telefon') { throw 'The shared drawing was lost in the update.' }
-          $p | Stop-Process -Force
-          $p.WaitForExit()
-          foreach ($name in $before.Keys) {
-            if ((Get-FileHash "$data\$name").Hash -ne $before[$name]) { throw "$name was not moved." }
-            if (-not (Test-Path "$wasData\$name")) { throw "The backup of $name is gone." }
-          }
-          if ([IO.File]::ReadAllText("$app\shared.key") -ne $sharedCode) { throw 'shared.key was not moved.' }
-          if ((Test-Path $wasApp) -or (Test-Path $wasLink)) { throw 'The old version was left behind.' }
-          if (-not (Test-Path "$desk\telefon.lnk")) { throw 'No new shortcut.' }
-
-          Remove-Item "$data\alarm.wav"
-          Get-Content -Raw -Encoding UTF8 .\install.ps1 | iex
-          Start-Sleep -Seconds 1
-          Get-Process telefon | Stop-Process -Force
-          if (Test-Path "$data\alarm.wav") { throw 'The next update brought the old settings back.' }
-          Write-Host 'Update from the old name works.'
+        run: .\tests\update.ps1
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -3,7 +3,7 @@ using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
 
-namespace VmLootApp
+namespace TelefonApp
 {
     public sealed class Pin
     {

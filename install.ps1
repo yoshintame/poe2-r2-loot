@@ -7,15 +7,30 @@ $dir = Join-Path $env:LOCALAPPDATA 'telefon'
 $exe = Join-Path $dir 'telefon.exe'
 $src = Join-Path $dir 'src'
 $config = Join-Path $env:APPDATA 'telefon'
-$oldDir = Join-Path $env:LOCALAPPDATA 'PoE2-VM-Loot'
-$oldConfig = Join-Path $env:APPDATA 'PoE2-VM-Loot'
 
-if (Get-Process -Name 'telefon', 'PoE2-VM-Loot' -ErrorAction SilentlyContinue) {
-    Write-Host 'Программа сейчас открыта. Закройте её и запустите команду ещё раз.' -ForegroundColor Yellow
-    return
+$isOurs = {
+    param($File)
+    try {
+        if ((Get-Item $File -ErrorAction Stop).Length -gt 20MB) { return $false }
+        $body = [IO.File]::ReadAllText($File, [Text.Encoding]::ASCII)
+        -not ('AppConfig', 'HoldMin', 'StaggerMin', 'GapMin' | Where-Object { -not $body.Contains($_) })
+    }
+    catch { $false }
 }
+$previous = @(@(
+    Get-ChildItem $env:LOCALAPPDATA -Directory -ErrorAction SilentlyContinue | Where-Object { & $isOurs (Join-Path $_.FullName "$($_.Name).exe") }
+    Get-ChildItem $env:APPDATA -Directory -ErrorAction SilentlyContinue | Where-Object { & $isOurs (Join-Path $_.FullName 'settings.xml') }
+) | ForEach-Object { $_.Name } | Where-Object { $_ -ne 'telefon' } | Sort-Object -Unique)
 
-$ref = if ($env:LOOT_REF) { $env:LOOT_REF } else { 'main' }
+$isOpen = {
+    if (Get-Process -Name (@('telefon') + $previous) -ErrorAction SilentlyContinue) {
+        Write-Host 'Программа сейчас открыта. Закройте её и запустите команду ещё раз.' -ForegroundColor Yellow
+        $true
+    }
+}
+if (& $isOpen) { return }
+
+$ref = if ($env:TELEFON_REF) { $env:TELEFON_REF } else { 'main' }
 $sha = (Invoke-RestMethod "https://api.github.com/repos/$repo/commits/$ref" -Headers @{ 'User-Agent' = 'installer' }).sha
 $short = $sha.Substring(0, 7)
 Write-Host "Скачиваю версию $short..."
@@ -41,12 +56,14 @@ $utf8 = New-Object Text.UTF8Encoding($true)
 [IO.File]::WriteAllText((Join-Path $src 'Version.cs'), "[assembly: System.Reflection.AssemblyInformationalVersion(`"$short`")]", $utf8)
 
 $shared = Join-Path $dir 'shared.key'
-$oldShared = Join-Path $oldDir 'shared.key'
-if ((Test-Path $oldShared) -and -not (Test-Path $shared)) { Copy-Item $oldShared $shared }
-if ($env:LOOT_KEY) {
-    if ($env:LOOT_KEY -notmatch '^[A-Za-z0-9+/]+=*$') { throw 'Команда скопирована не полностью. Попросите прислать её ещё раз.' }
-    [IO.File]::WriteAllText($shared, $env:LOOT_KEY)
-    $env:LOOT_KEY = $null
+foreach ($name in $previous) {
+    $from = Join-Path $env:LOCALAPPDATA "$name\shared.key"
+    if ((Test-Path $from) -and -not (Test-Path $shared)) { Copy-Item $from $shared }
+}
+if ($env:TELEFON_KEY) {
+    if ($env:TELEFON_KEY -notmatch '^[A-Za-z0-9+/]+=*$') { throw 'Команда скопирована не полностью. Попросите прислать её ещё раз.' }
+    [IO.File]::WriteAllText($shared, $env:TELEFON_KEY)
+    $env:TELEFON_KEY = $null
 }
 $extra = @()
 if (Test-Path $shared) { $extra += "/resource:$shared,shared.key" }
@@ -62,28 +79,47 @@ $out = & $csc /nologo /target:winexe /platform:x64 /optimize+ /codepage:65001 $e
     /r:System.dll /r:System.Core.dll /r:System.Xml.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.Security.dll "/resource:$(Join-Path $src 'scream.png'),scream.png" "/r:$($cim.FullName)" `
     (Join-Path $src 'Engine.cs') (Join-Path $src 'App.cs') (Join-Path $src 'Lock.cs') (Join-Path $src 'Skin.cs') (Join-Path $src 'Music.cs') (Join-Path $src 'Game.cs') (Join-Path $src 'Power.cs') (Join-Path $src 'Alarm.cs') (Join-Path $src 'Remote.cs') (Join-Path $src 'Pin.cs') (Join-Path $src 'Version.cs')
 if ($LASTEXITCODE -ne 0) { $out | Write-Host; throw 'Сборка не удалась. Пришлите текст выше.' }
+if (& $isOpen) {
+    Remove-Item $new, $src -Recurse -Force
+    return
+}
 Move-Item $new $exe -Force
 foreach ($track in 'music.mp3', 'tension.mp3', 'happy.mp3') { Move-Item (Join-Path $src $track) (Join-Path $dir $track) -Force }
 Remove-Item $src -Recurse -Force
 
-if ((Test-Path $oldConfig) -and -not (Test-Path $config)) {
-    $copy = "$config.new"
-    if (Test-Path $copy) { Remove-Item $copy -Recurse -Force }
-    Copy-Item $oldConfig $copy -Recurse
-    Move-Item $copy $config
-    Write-Host 'Настройки перенесены из PoE2 VM Loot.'
+foreach ($name in $previous) {
+    $from = Join-Path $env:APPDATA $name
+    if (-not (Test-Path $from)) { continue }
+    New-Item -ItemType Directory -Force $config | Out-Null
+    $files = @('settings.xml', 'key.bin')
+    if (-not (Get-ChildItem $config -Filter 'alarm.*')) { $files += 'alarm.mp3', 'alarm.wav' }
+    foreach ($file in $files) {
+        if ((Test-Path (Join-Path $from $file)) -and -not (Test-Path (Join-Path $config $file))) { Copy-Item (Join-Path $from $file) $config }
+    }
+    Write-Host 'Настройки прежней версии перенесены.'
 }
 
 $desktop = [Environment]::GetFolderPath('Desktop')
-$link = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $desktop 'telefon.lnk'))
+$shell = New-Object -ComObject WScript.Shell
+$link = $shell.CreateShortcut((Join-Path $desktop 'telefon.lnk'))
 $link.TargetPath = $exe
 $link.WorkingDirectory = $dir
 $link.Save()
 
-$old = @('PoE2-VM-Loot.exe', 'new.exe', 'music.mp3', 'tension.mp3', 'happy.mp3', 'shared.key', 'src' | ForEach-Object { Join-Path $oldDir $_ }) + (Join-Path $desktop 'PoE2 VM Loot.lnk')
-$old | Where-Object { Test-Path $_ } | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
-if ((Test-Path $oldDir) -and -not (Get-ChildItem $oldDir -Force)) { Remove-Item $oldDir }
-if ($old | Where-Object { Test-Path $_ }) { Write-Host "Старая версия удалена не полностью: $oldDir" -ForegroundColor Yellow }
+foreach ($name in $previous) {
+    $oldDir = Join-Path $env:LOCALAPPDATA $name
+    $oldConfig = Join-Path $env:APPDATA $name
+    $oldExe = Join-Path $oldDir "$name.exe"
+    $old = @(Get-ChildItem $desktop -Filter '*.lnk' | Where-Object { $shell.CreateShortcut($_.FullName).TargetPath -eq $oldExe } | ForEach-Object { $_.FullName })
+    $old += "$name.exe", 'new.exe', 'music.mp3', 'tension.mp3', 'happy.mp3', 'shared.key', 'src' | ForEach-Object { Join-Path $oldDir $_ }
+    $old += 'settings.xml', 'settings.xml.tmp', 'key.bin', 'alarm.mp3', 'alarm.wav', 'alarm.new', 'remote' | ForEach-Object { Join-Path $oldConfig $_ }
+    $old | Where-Object { Test-Path $_ } | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+    foreach ($folder in $oldDir, $oldConfig) {
+        if (-not (Test-Path $folder)) { continue }
+        if (Get-ChildItem $folder -Force) { Write-Host "В старой папке остались файлы: $folder" -ForegroundColor Yellow }
+        else { Remove-Item $folder }
+    }
+}
 
 Write-Host "Готово, версия $short. Ярлык «telefon» на рабочем столе." -ForegroundColor Green
 Start-Process $exe

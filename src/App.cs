@@ -10,9 +10,9 @@ using System.Threading.Tasks;
 using System.Windows.Forms;
 using System.Xml.Serialization;
 using Microsoft.Management.Infrastructure;
-using VmLootV1;
+using TelefonV1;
 
-namespace VmLootApp
+namespace TelefonApp
 {
     public sealed class AppConfig
     {
