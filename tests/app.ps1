@@ -28,6 +28,12 @@ $watch = [Diagnostics.Stopwatch]::StartNew()
 $scream.Play($lock)
 if ($watch.Elapsed.TotalSeconds -lt 2 -or $watch.Elapsed.TotalSeconds -gt 8) { throw "The scream took $($watch.Elapsed.TotalSeconds) s." }
 $lock.Close()
+$plant = New-Object VmLootApp.PlantForm(40)
+[void]$plant.GetType().GetMethod('Pull', [Reflection.BindingFlags]'NonPublic,Instance').Invoke($plant, @())
+Save-Form $plant 'plant' 1
+[void]$plant.GetType().GetMethod('Pull', [Reflection.BindingFlags]'NonPublic,Instance').Invoke($plant, @())
+if ($plant.Value -ne 44) { throw "One cycle gave $($plant.Value - 40)%." }
+$plant.Close()
 $game = New-Object VmLootApp.GameForm($true, $false, 0)
 Save-Form $game 'game' 2
 [void]$game.GetType().GetMethod('Begin', [Reflection.BindingFlags]'NonPublic,Instance').Invoke($game, @())
