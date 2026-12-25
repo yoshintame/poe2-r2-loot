@@ -93,14 +93,18 @@ namespace VmLootApp
 
     public sealed class PlantView : Control
     {
-        private sealed class Spark { public float At, Speed; }
-        private sealed class Fluff { public float X, Y, Dx, Dy, Age; }
+        private sealed class Bit { public float X, Y, Z, Dx, Dy, Dz, Age; }
+
+        private const float Up = 2.5f, Low = 1.62f;
+        private static readonly Color Wool = Color.FromArgb(246, 240, 250), Skin1 = Color.FromArgb(232, 186, 176), Slime = Color.FromArgb(122, 220, 104);
+        private static readonly Color Wood = Color.FromArgb(200, 142, 92), Stone = Color.FromArgb(132, 122, 158), Plank = Color.FromArgb(222, 172, 112);
+        private static readonly PointF[] Path = MakePath();
 
         private readonly Stopwatch _clock = Stopwatch.StartNew();
-        private readonly List<Spark> _sparks = new List<Spark>();
-        private readonly List<Fluff> _fluff = new List<Fluff>();
+        private readonly List<Bit> _bits = new List<Bit>();
         private readonly Random _random = new Random();
-        private float _arm, _static;
+        private Bitmap _island;
+        private float _arm, _pulse = -1;
 
         public bool Down;
         public double Value;
@@ -112,196 +116,278 @@ namespace VmLootApp
             Dock = DockStyle.Fill;
         }
 
-        private float U { get { return Math.Min(Width / 760f, Height / 520f); } }
+        private float S { get { return Math.Min(Width / 760f, Height / 520f) * 58; } }
 
-        public RectangleF Lever { get { float u = U; return new RectangleF(330 * u, 372 * u, 120 * u, 140 * u); } }
+        private PointF P(float x, float y, float z)
+        {
+            float s = S;
+            return new PointF(Width / 2f + (x - y - 1.1f) * 0.866f * s, Height * 0.335f + (x + y) * 0.5f * s - z * s);
+        }
+
+        public RectangleF Lever
+        {
+            get
+            {
+                PointF p = P(6.3f, 4.1f, 0.6f);
+                float s = S;
+                return new RectangleF(p.X - s, p.Y - s * 1.1f, s * 2, s * 2);
+            }
+        }
+
+        private static PointF[] MakePath()
+        {
+            List<PointF> p = new List<PointF>();
+            for (float x = 0.3f; x < 5.9f; x += 0.2f) { p.Add(new PointF(x, 4.55f)); }
+            for (float y = 3.5f; y > 1.5f; y -= 0.2f) { p.Add(new PointF(6.25f, y)); }
+            return p.ToArray();
+        }
 
         public void Advance(float seconds)
         {
-            float goal = Down ? 1 : 0, step = seconds / 0.13f;
+            float goal = Down ? 1 : 0, step = seconds / 0.14f;
             _arm = goal > _arm ? Math.Min(goal, _arm + step) : Math.Max(goal, _arm - step);
-            _static = Math.Max(0, _static - seconds * 0.5f);
-            foreach (Spark s in _sparks) { s.At += seconds * s.Speed; }
-            _sparks.RemoveAll(delegate(Spark s) { return s.At > 1; });
-            foreach (Fluff f in _fluff) { f.Age += seconds; f.X += f.Dx * seconds; f.Y += f.Dy * seconds; f.Dy += 60 * seconds; }
-            _fluff.RemoveAll(delegate(Fluff f) { return f.Age > 0.9f; });
+            if (_pulse >= 0) { _pulse += seconds * 1.7f; if (_pulse > 1.3f) { _pulse = -1; } }
+            foreach (Bit b in _bits) { b.Age += seconds; b.X += b.Dx * seconds; b.Y += b.Dy * seconds; b.Z += b.Dz * seconds; b.Dz -= 5 * seconds; }
+            _bits.RemoveAll(delegate(Bit b) { return b.Age > 0.8f; });
         }
 
         public void Rub()
         {
-            _static = 1;
-            for (int i = 0; i < 9; i++) { _fluff.Add(new Fluff { X = 235 + _random.Next(-50, 51), Y = 205, Dx = _random.Next(-90, 91), Dy = -_random.Next(30, 100) }); }
+            for (int i = 0; i < 14; i++)
+            {
+                _bits.Add(new Bit { X = 1.9f + (float)_random.NextDouble() * 1.6f, Y = 3.0f, Z = 1.6f, Dx = (float)_random.NextDouble() * 2 - 1, Dy = (float)_random.NextDouble() * 1.6f, Dz = 1.2f + (float)_random.NextDouble() * 1.6f });
+            }
         }
 
-        public void Send()
+        public void Send() { _pulse = 0; }
+
+        private static Color Shade(Color c, float k)
         {
-            for (int i = 0; i < 6; i++) { _sparks.Add(new Spark { At = -i * 0.07f, Speed = 1.5f }); }
+            return Color.FromArgb(c.A, (int)Math.Max(0, Math.Min(255, c.R * k)), (int)Math.Max(0, Math.Min(255, c.G * k)), (int)Math.Max(0, Math.Min(255, c.B * k)));
         }
 
-        private static void Ball(Graphics g, Color c, float x, float y, float r)
+        private static float Grain(int a, int b, int c)
         {
-            using (SolidBrush b = new SolidBrush(c)) { g.FillEllipse(b, x - r, y - r, r * 2, r * 2); }
+            uint h = (uint)(a * 374761393 + b * 668265263 + c * 2147483629);
+            h = (h ^ (h >> 13)) * 1274126177;
+            return ((h ^ (h >> 16)) & 255) / 255f;
         }
 
-        private static void Oval(Graphics g, Color c, float x, float y, float rx, float ry)
+        private void Quad(Graphics g, Color c, PointF a, PointF b, PointF d, PointF e)
         {
-            using (SolidBrush b = new SolidBrush(c)) { g.FillEllipse(b, x - rx, y - ry, rx * 2, ry * 2); }
+            using (SolidBrush brush = new SolidBrush(c)) { g.FillPolygon(brush, new PointF[] { a, b, d, e }); }
         }
 
-        private static PointF Wire(float t)
+        private void Box(Graphics g, float x, float y, float z, float dx, float dy, float dz, Color color, float grain, float texel, int seed)
         {
-            PointF a = new PointF(120, 330), b = new PointF(150, 470), c = new PointF(560, 500), d = new PointF(640, 392);
-            float k = 1 - t;
-            return new PointF(k * k * k * a.X + 3 * k * k * t * b.X + 3 * k * t * t * c.X + t * t * t * d.X, k * k * k * a.Y + 3 * k * k * t * b.Y + 3 * k * t * t * c.Y + t * t * t * d.Y);
+            float x1 = x + dx, y1 = y + dy, z1 = z + dz;
+            Quad(g, Shade(color, 1.06f), P(x, y, z1), P(x1, y, z1), P(x1, y1, z1), P(x, y1, z1));
+            Quad(g, Shade(color, 0.72f), P(x1, y, z1), P(x1, y1, z1), P(x1, y1, z), P(x1, y, z));
+            Quad(g, Shade(color, 0.88f), P(x, y1, z1), P(x1, y1, z1), P(x1, y1, z), P(x, y1, z));
+            if (grain <= 0) { return; }
+            int nx = Math.Max(1, (int)Math.Round(dx / texel)), ny = Math.Max(1, (int)Math.Round(dy / texel)), nz = Math.Max(1, (int)Math.Round(dz / texel));
+            for (int i = 0; i < nx; i++)
+            {
+                float a = x + dx * i / nx, b = x + dx * (i + 1) / nx;
+                for (int j = 0; j < ny; j++)
+                {
+                    float r = Grain(i, j, seed);
+                    if (r < 0.45f) { continue; }
+                    float c = y + dy * j / ny, d = y + dy * (j + 1) / ny;
+                    Quad(g, Shade(color, 1.06f + (r - 0.72f) * grain), P(a, c, z1), P(b, c, z1), P(b, d, z1), P(a, d, z1));
+                }
+                for (int k = 0; k < nz; k++)
+                {
+                    float r = Grain(i, k, seed + 1);
+                    if (r < 0.45f) { continue; }
+                    float c = z + dz * k / nz, d = z + dz * (k + 1) / nz;
+                    Quad(g, Shade(color, 0.88f + (r - 0.72f) * grain), P(a, y1, d), P(b, y1, d), P(b, y1, c), P(a, y1, c));
+                }
+            }
+            for (int j = 0; j < ny; j++)
+            {
+                float a = y + dy * j / ny, b = y + dy * (j + 1) / ny;
+                for (int k = 0; k < nz; k++)
+                {
+                    float r = Grain(j, k, seed + 2);
+                    if (r < 0.45f) { continue; }
+                    float c = z + dz * k / nz, d = z + dz * (k + 1) / nz;
+                    Quad(g, Shade(color, 0.72f + (r - 0.72f) * grain), P(x1, a, d), P(x1, b, d), P(x1, b, c), P(x1, a, c));
+                }
+            }
+        }
+
+        private void FrontPixel(Graphics g, float x, float y, float z, float dy, float dz, Color c)
+        {
+            Quad(g, c, P(x, y, z + dz), P(x, y + dy, z + dz), P(x, y + dy, z), P(x, y, z));
+        }
+
+        private void DrawIsland()
+        {
+            _island = new Bitmap(Math.Max(1, Width), Math.Max(1, Height));
+            using (Graphics g = Graphics.FromImage(_island))
+            {
+                float s = S;
+                int bands = 13;
+                for (int i = 0; i < bands; i++)
+                {
+                    float t = i / (bands - 1f);
+                    Color c = t < 0.6f ? Mix(Color.FromArgb(88, 62, 168), Color.FromArgb(240, 128, 196), t / 0.6f) : Mix(Color.FromArgb(240, 128, 196), Color.FromArgb(255, 206, 168), (t - 0.6f) / 0.4f);
+                    using (SolidBrush b = new SolidBrush(c)) { g.FillRectangle(b, 0, Height * i / bands, Width, Height / bands + 2); }
+                }
+                using (SolidBrush sun = new SolidBrush(Color.FromArgb(255, 236, 160)))
+                using (SolidBrush glow = new SolidBrush(Color.FromArgb(70, 255, 236, 160)))
+                using (SolidBrush cloud = new SolidBrush(Color.FromArgb(150, 255, 240, 250)))
+                {
+                    g.FillRectangle(glow, s * 0.7f, s * 0.9f, s * 1.7f, s * 1.7f);
+                    g.FillRectangle(sun, s * 0.95f, s * 1.15f, s * 1.2f, s * 1.2f);
+                    g.FillRectangle(cloud, Width * 0.7f, s * 1.3f, s * 2.4f, s * 0.36f);
+                    g.FillRectangle(cloud, Width * 0.74f, s * 1.0f, s * 1.3f, s * 0.36f);
+                    g.FillRectangle(cloud, s * 0.2f, s * 4.3f, s * 1.7f, s * 0.3f);
+                }
+                for (int x = 0; x < 7; x++)
+                {
+                    for (int y = 0; y < 5; y++)
+                    {
+                        bool water = x >= 1 && x < 5 && y >= 1 && y < 4;
+                        if (x == 6 || y == 4) { Box(g, x, y, -1, 1, 1, 0.72f, Color.FromArgb(142, 98, 128), 0.5f, 0.125f, x * 7 + y); }
+                        if (water) { Box(g, x, y, -0.28f, 1, 1, 0.1f, Color.FromArgb(96, 150, 232), 0.22f, 0.125f, x * 5 + y * 3); }
+                        else { Box(g, x, y, -0.28f, 1, 1, 0.28f, Color.FromArgb(104, 196, 148), 0.42f, 0.125f, x * 11 + y * 17); }
+                    }
+                }
+                float[,] flowers = { { 0.4f, 1.4f }, { 0.5f, 3.2f }, { 5.4f, 0.5f }, { 5.5f, 2.6f }, { 3.6f, 0.4f } };
+                for (int i = 0; i < flowers.GetLength(0); i++)
+                {
+                    Box(g, flowers[i, 0], flowers[i, 1], 0, 0.07f, 0.07f, 0.2f, Color.FromArgb(70, 150, 100), 0, 1, 0);
+                    Box(g, flowers[i, 0] - 0.06f, flowers[i, 1] - 0.06f, 0.2f, 0.19f, 0.19f, 0.15f, i % 2 == 0 ? Color.FromArgb(255, 132, 190) : Color.FromArgb(255, 222, 120), 0, 1, 0);
+                }
+                Box(g, 2.25f, 0.05f, 0, 0.8f, 0.8f, 3.5f, Stone, 0.4f, 0.1f, 40);
+            }
+        }
+
+        private static Color Mix(Color a, Color b, float t)
+        {
+            return Color.FromArgb((int)(a.R + (b.R - a.R) * t), (int)(a.G + (b.G - a.G) * t), (int)(a.B + (b.B - a.B) * t));
+        }
+
+        protected override void OnResize(EventArgs e)
+        {
+            base.OnResize(e);
+            if (_island != null) { _island.Dispose(); _island = null; }
         }
 
         protected override void OnPaint(PaintEventArgs e)
         {
             if (Width < 50 || Height < 50) { return; }
+            if (_island == null) { DrawIsland(); }
             Graphics g = e.Graphics;
-            g.SmoothingMode = SmoothingMode.AntiAlias;
-            float time = (float)_clock.Elapsed.TotalSeconds;
-            using (LinearGradientBrush sky = new LinearGradientBrush(new Rectangle(0, 0, Width, Height), Color.FromArgb(158, 200, 255), Color.FromArgb(255, 222, 236), 90f)) { g.FillRectangle(sky, ClientRectangle); }
-            using (SolidBrush under = new SolidBrush(Color.FromArgb(150, 214, 130))) { g.FillRectangle(under, 0, 300 * U, Width, Height); }
-            g.ScaleTransform(U, U);
+            g.DrawImageUnscaled(_island, 0, 0);
+            float time = (float)_clock.Elapsed.TotalSeconds, bob = (float)Math.Round(Math.Sin(time * 2) * 2) * 0.02f;
 
-            Ball(g, Color.FromArgb(120, 255, 244, 190), 80, 66, 46);
-            Ball(g, Color.FromArgb(255, 232, 140), 80, 66, 32);
-            Oval(g, Color.FromArgb(174, 224, 156), 170, 330, 260, 74);
-            Oval(g, Color.FromArgb(162, 218, 144), 590, 336, 280, 84);
-            Oval(g, Color.FromArgb(120, 200, 236), 246, 346, 184, 44);
-            Oval(g, Color.FromArgb(156, 220, 246), 246, 340, 168, 34);
-
-            using (Pen wire = new Pen(Color.FromArgb(96, 84, 128), 7) { StartCap = LineCap.Round, EndCap = LineCap.Round }) { g.DrawBezier(wire, 120, 330, 150, 470, 560, 500, 640, 392); }
-            foreach (Spark s in _sparks)
+            for (int i = 0; i < Path.Length; i++)
             {
-                if (s.At < 0) { continue; }
-                PointF p = Wire(s.At);
-                Ball(g, Color.FromArgb(110, 255, 240, 120), p.X, p.Y, 15);
-                Power.Bolt(g, p.X, p.Y, 26, Color.FromArgb(255, 250, 190));
+                float near = _pulse < 0 ? 0 : Math.Max(0, 1 - Math.Abs(_pulse * Path.Length - i) / 5);
+                Color c = Mix(Color.FromArgb(118, 40, 84), Color.FromArgb(255, 238, 130), Math.Max(near, Down ? 0.35f : 0));
+                Box(g, Path[i].X, Path[i].Y, 0, 0.16f, 0.16f, 0.03f + near * 0.05f, c, 0, 1, 0);
             }
 
-            float bob = (float)Math.Sin(time * 2) * 4, squash = _arm * 12;
-            DrawSheep(g, 236, 262 + bob, squash, time);
-            DrawBoat(g, 246, 318 + bob);
-            DrawMachine(g, bob);
-            foreach (Fluff f in _fluff) { Ball(g, Color.FromArgb((int)(230 * (1 - f.Age / 0.9f)), 255, 255, 255), f.X, f.Y, 7); }
-
-            Power.Battery(g, new RectangleF(582, 150, 116, 246), Value, Color.FromArgb(255, 252, 244));
-            Power.Bolt(g, 640, 262, 92, Color.FromArgb(230, 255, 255, 255));
+            DrawBattery(g);
+            DrawBoatAndSheep(g, bob, time);
+            DrawPiston(g, bob);
+            foreach (Bit b in _bits) { Box(g, b.X, b.Y, b.Z, 0.09f, 0.09f, 0.09f, Wool, 0, 1, 0); }
             DrawLever(g);
-            using (Font big = new Font("Comic Sans MS", 30, FontStyle.Bold, GraphicsUnit.Pixel))
-            using (Font small = new Font("Comic Sans MS", 19, FontStyle.Bold, GraphicsUnit.Pixel))
-            using (SolidBrush ink = new SolidBrush(Color.FromArgb(92, 84, 130)))
-            using (SolidBrush white = new SolidBrush(Color.White))
-            using (StringFormat centre = new StringFormat { Alignment = StringAlignment.Center })
+
+            using (Font font = new Font("Consolas", S * 0.36f, FontStyle.Bold, GraphicsUnit.Pixel))
             {
-                g.DrawString(Math.Ceiling(Value) + "%", big, white, new RectangleF(570, 342, 140, 44), centre);
-                string text = Value >= Power.Full ? "Полный заряд! Овечка молодец." : Down ? "Теперь подними рычаг!" : "Опусти рычаг: овечку почешут, побежит ток.";
-                g.DrawString(text, small, ink, new RectangleF(120, 22, 560, 60), centre);
+                string text = Value >= Power.Full ? "ПОЛНЫЙ ЗАРЯД! ОВЦА МОЛОДЕЦ" : Down ? "НАЖМИ РЫЧАГ ЕЩЁ РАЗ" : "НАЖМИ РЫЧАГ";
+                Rectangle r = new Rectangle(0, (int)(S * 0.25f), Width, (int)(S * 0.6f));
+                TextRenderer.DrawText(g, text, font, new Rectangle(r.X + 2, r.Y + 2, r.Width, r.Height), Color.FromArgb(60, 30, 90), TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+                TextRenderer.DrawText(g, text, font, r, Color.White, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+                PointF p = P(6.2f, 0.9f, 3.25f);
+                string percent = Math.Ceiling(Value) + "%";
+                Rectangle q = new Rectangle((int)(p.X - S), (int)(p.Y - S * 0.35f), (int)(S * 2), (int)(S * 0.6f));
+                TextRenderer.DrawText(g, percent, font, new Rectangle(q.X + 2, q.Y + 2, q.Width, q.Height), Color.FromArgb(60, 30, 90), TextFormatFlags.HorizontalCenter);
+                TextRenderer.DrawText(g, percent, font, q, Color.White, TextFormatFlags.HorizontalCenter);
             }
         }
 
-        private void DrawSheep(Graphics g, float x, float y, float squash, float time)
+        private void DrawBattery(Graphics g)
         {
-            float puff = 1 + _static * 0.1f;
-            Color wool = Color.FromArgb(255, 253, 248), shade = Color.FromArgb(232, 226, 240);
-            float[] dx = { -62, -34, 0, 34, 62, -50, -16, 20, 50 }, dy = { 6, -22, -30, -24, 4, 26, 30, 30, 26 };
-            for (int i = 0; i < dx.Length; i++) { Ball(g, shade, x + dx[i] * puff, y + dy[i] * puff + squash + 5, 33 * puff); }
-            Oval(g, wool, x, y + squash, 74, 44);
-            for (int i = 0; i < dx.Length; i++) { Ball(g, wool, x + dx[i] * puff, y + dy[i] * puff + squash * (dy[i] < 0 ? 1.4f : 0.6f), 31 * puff); }
-            if (_static > 0.05f)
+            Box(g, 5.75f, 0.4f, 0, 0.95f, 0.95f, 0.22f, Stone, 0.4f, 0.12f, 60);
+            for (int i = 0; i < 10; i++)
             {
-                using (Pen hair = new Pen(Color.FromArgb((int)(255 * _static), 255, 224, 110), 3) { StartCap = LineCap.Round, EndCap = LineCap.Round })
-                {
-                    for (int i = 0; i < 9; i++)
-                    {
-                        double a = Math.PI * (1.05 + i * 0.1125), wave = Math.Sin(time * 40 + i * 2) * 5;
-                        g.DrawLine(hair, x + (float)Math.Cos(a) * 88, y + squash + (float)Math.Sin(a) * 58, x + (float)Math.Cos(a) * 108 + (float)wave, y + squash + (float)Math.Sin(a) * 78);
-                    }
-                }
+                bool full = Value >= (i + 1) * 10 - 0.01, part = !full && Value > i * 10;
+                Color c = full ? Power.ColorOf(Value) : part ? Mix(Color.FromArgb(56, 42, 88), Power.ColorOf(Value), 0.5f) : Color.FromArgb(56, 42, 88);
+                Box(g, 5.82f, 0.47f, 0.22f + i * 0.23f, 0.81f, 0.81f, 0.21f, c, full ? 0.25f : 0.15f, 0.2f, 70 + i);
             }
-            float hx = x + 86, hy = y - 10 + squash * 0.7f;
-            Color face = Color.FromArgb(120, 104, 142), dark = Color.FromArgb(62, 50, 86);
-            Oval(g, face, hx - 32, hy - 6, 15, 8);
-            Oval(g, face, hx + 32, hy - 6, 15, 8);
-            Oval(g, face, hx, hy + 4, 27, 33);
-            Ball(g, wool, hx - 13, hy - 26, 14);
-            Ball(g, wool, hx + 13, hy - 26, 14);
-            Ball(g, wool, hx, hy - 32, 16);
-            bool happy = _arm > 0.4f || time % 3.4f < 0.12f;
-            foreach (int side in new int[] { -1, 1 })
+            Box(g, 5.75f, 0.4f, 2.52f, 0.95f, 0.95f, 0.16f, Stone, 0.4f, 0.12f, 61);
+            Box(g, 6.05f, 0.7f, 2.68f, 0.35f, 0.35f, 0.16f, Color.FromArgb(232, 226, 240), 0, 1, 0);
+        }
+
+        private void DrawBoatAndSheep(Graphics g, float bob, float time)
+        {
+            float z = -0.12f + bob - _arm * 0.05f, squash = _arm * 0.22f;
+            Box(g, 1.35f, 1.55f, z, 3.4f, 1.9f, 0.14f, Shade(Wood, 0.85f), 0.3f, 0.14f, 80);
+            Box(g, 1.2f, 1.4f, z, 3.7f, 0.16f, 0.62f, Wood, 0.35f, 0.14f, 81);
+            Box(g, 1.2f, 1.4f, z, 0.16f, 2.2f, 0.62f, Wood, 0.35f, 0.14f, 82);
+
+            float b = z + 0.42f, top = 1.0f - squash, wide = squash * 0.35f;
+            foreach (float lx in new float[] { 2.0f, 3.1f }) { foreach (float ly in new float[] { 2.08f, 2.68f }) { Box(g, lx, ly, z + 0.14f, 0.24f, 0.24f, 0.3f, Skin1, 0.15f, 0.12f, 90); } }
+            Box(g, 1.78f - wide / 2, 1.95f - wide / 2, b, 1.75f + wide, 1.08f + wide, top, Wool, 0.2f, 0.135f, 91);
+
+            float hz = b + 0.48f - squash * 0.5f, hx = 3.42f, face = hx + 0.72f;
+            Box(g, hx, 2.12f, hz, 0.72f, 0.74f, 0.7f, Skin1, 0.12f, 0.12f, 92);
+            Box(g, hx - 0.05f, 2.06f, hz + 0.5f, 0.6f, 0.86f, 0.34f, Wool, 0.2f, 0.135f, 93);
+            bool shut = _arm > 0.4f || time % 3.3f < 0.12f;
+            Color dark = Color.FromArgb(52, 36, 74);
+            foreach (float ey in new float[] { 2.16f, 2.62f })
             {
-                if (happy)
-                {
-                    using (Pen lid = new Pen(Color.White, 3.4f) { StartCap = LineCap.Round, EndCap = LineCap.Round }) { g.DrawArc(lid, hx + side * 11 - 7, hy - 5, 14, 12, 200, 140); }
-                }
+                if (shut) { FrontPixel(g, face, ey, hz + 0.33f, 0.2f, 0.05f, dark); }
                 else
                 {
-                    Ball(g, Color.White, hx + side * 11, hy, 8);
-                    Ball(g, dark, hx + side * 11 + 1.5f, hy + 1, 4.5f);
-                    Ball(g, Color.White, hx + side * 11, hy - 1.5f, 1.8f);
+                    FrontPixel(g, face, ey, hz + 0.29f, 0.2f, 0.16f, Color.White);
+                    FrontPixel(g, face, ey + (ey < 2.4f ? 0.1f : 0), hz + 0.29f, 0.1f, 0.16f, dark);
                 }
-                Ball(g, Color.FromArgb(170, 255, 150, 180), hx + side * 18, hy + 13, 5);
+                FrontPixel(g, face, ey, hz + 0.16f, 0.16f, 0.08f, Color.FromArgb(240, 130, 160));
             }
-            using (Pen mouth = new Pen(Color.White, 2.6f) { StartCap = LineCap.Round, EndCap = LineCap.Round }) { g.DrawArc(mouth, hx - 7, hy + 12, 14, 10, 15, 150); }
+            FrontPixel(g, face, 2.4f, hz + 0.16f, 0.18f, 0.1f, Color.FromArgb(214, 116, 134));
+            if (_arm > 0.4f) { FrontPixel(g, face, 2.42f, hz + 0.02f, 0.14f, 0.12f, Color.FromArgb(255, 120, 150)); }
+
+            Box(g, 1.2f, 3.44f, z, 3.7f, 0.16f, 0.62f, Wood, 0.35f, 0.14f, 83);
+            Box(g, 4.74f, 1.4f, z, 0.16f, 2.2f, 0.62f, Wood, 0.35f, 0.14f, 84);
+            for (int i = 0; i < 7; i++) { Box(g, 2.9f - i * 0.09f, 3.62f + i * 0.09f, z + 0.72f - i * 0.12f, 0.12f, 0.12f, 0.16f, Plank, 0, 1, 0); }
         }
 
-        private static void DrawBoat(Graphics g, float x, float y)
+        private void DrawPiston(Graphics g, float bob)
         {
-            using (GraphicsPath hull = new GraphicsPath())
-            using (SolidBrush wood = new SolidBrush(Color.FromArgb(214, 158, 104)))
-            using (Pen edge = new Pen(Color.FromArgb(150, 100, 66), 4) { LineJoin = LineJoin.Round })
-            using (Pen plank = new Pen(Color.FromArgb(184, 128, 82), 3))
-            using (Pen oar = new Pen(Color.FromArgb(236, 190, 134), 9) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+            float tip = Up - (Up - Low) * _arm + bob * _arm;
+            Box(g, 2.25f, 0.85f, 2.95f, 0.8f, 1.2f, 0.55f, Stone, 0.4f, 0.1f, 41);
+            if (_arm > 0.02f && !Down)
             {
-                hull.AddBezier(x - 138, y - 26, x - 60, y - 6, x + 60, y - 6, x + 146, y - 32);
-                hull.AddBezier(x + 146, y - 32, x + 122, y + 26, x + 84, y + 34, x + 60, y + 34);
-                hull.AddLine(x + 60, y + 34, x - 66, y + 34);
-                hull.AddBezier(x - 66, y + 34, x - 104, y + 32, x - 126, y + 10, x - 138, y - 26);
-                hull.CloseFigure();
-                g.FillPath(wood, hull);
-                g.DrawBezier(plank, x - 122, y + 2, x - 50, y + 14, x + 50, y + 14, x + 126, y - 2);
-                g.DrawPath(edge, hull);
-                g.DrawLine(oar, x - 44, y - 22, x - 84, y + 44);
-                using (SolidBrush blade = new SolidBrush(Color.FromArgb(236, 190, 134))) { g.FillEllipse(blade, x - 103, y + 32, 28, 34); }
+                for (int i = 0; i < 4; i++) { Box(g, 2.35f + i * 0.2f, 2.75f - i % 2 * 0.3f, Low - 0.05f, 0.07f, 0.07f, tip - Low + 0.1f, Color.FromArgb(200, Slime), 0, 1, 0); }
             }
-        }
-
-        private void DrawMachine(Graphics g, float bob)
-        {
-            Color metal = Color.FromArgb(196, 176, 236), dark = Color.FromArgb(146, 124, 196);
-            using (Pen post = new Pen(dark, 20) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round }) { g.DrawLines(post, new PointF[] { new PointF(100, 336), new PointF(100, 118), new PointF(236, 118) }); }
-            using (Pen shine = new Pen(metal, 9) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round }) { g.DrawLines(shine, new PointF[] { new PointF(97, 330), new PointF(97, 115), new PointF(232, 115) }); }
-            float tip = 168 + _arm * (34 + bob);
-            using (Pen rod = new Pen(Color.FromArgb(236, 232, 246), 13)) { g.DrawLine(rod, 236, 126, 236, tip); }
-            using (GraphicsPath box = Skin.Round(new RectangleF(204, 92, 64, 56), 12))
-            using (SolidBrush b = new SolidBrush(metal))
-            using (Pen edge = new Pen(dark, 4))
-            {
-                g.FillPath(b, box);
-                g.DrawPath(edge, box);
-            }
-            Power.Bolt(g, 236, 120, 34, Color.FromArgb(255, 244, 170));
-            for (int i = -4; i <= 4; i++) { Ball(g, i % 2 == 0 ? Color.FromArgb(255, 156, 200) : Color.FromArgb(255, 184, 216), 236 + i * 11, tip + 8 + Math.Abs(i) * 1.2f, 12); }
-            using (GraphicsPath bar = Skin.Round(new RectangleF(186, tip - 10, 100, 14), 6))
-            using (SolidBrush b = new SolidBrush(dark)) { g.FillPath(b, bar); }
+            Box(g, 2.17f, 1.97f, tip, 0.98f, 1.01f, 0.32f, Slime, 0.4f, 0.115f, 42);
+            Box(g, 2.38f, 2.98f, tip - 0.12f, 0.12f, 0.02f, 0.14f, Slime, 0, 1, 0);
+            Box(g, 2.84f, 2.98f, tip - 0.2f, 0.12f, 0.02f, 0.22f, Slime, 0, 1, 0);
+            Box(g, 2.2f, 2.0f, tip + 0.32f, 0.92f, 0.95f, 0.14f, Plank, 0.3f, 0.115f, 43);
+            Box(g, 2.55f, 2.36f, tip + 0.46f, 0.22f, 0.22f, Math.Max(0.02f, 2.95f - tip - 0.46f), Plank, 0.25f, 0.11f, 44);
+            Box(g, 2.15f, 1.95f, 2.95f, 1.02f, 1.05f, 0.85f, Stone, 0.45f, 0.115f, 45);
         }
 
         private void DrawLever(Graphics g)
         {
-            Oval(g, Color.FromArgb(50, 40, 60, 40), 390, 492, 62, 12);
-            float angle = (-38 + 76 * _arm) * (float)Math.PI / 180, x = 390 + (float)Math.Sin(angle) * 88, y = 470 - (float)Math.Cos(angle) * 88;
-            using (Pen stick = new Pen(Color.FromArgb(176, 122, 80), 15) { StartCap = LineCap.Round, EndCap = LineCap.Round }) { g.DrawLine(stick, 390, 470, x, y); }
-            Ball(g, Color.FromArgb(224, 66, 92), x, y, 19);
-            Ball(g, Color.FromArgb(170, 255, 255, 255), x - 6, y - 7, 5);
-            using (GraphicsPath p = Skin.Round(new RectangleF(340, 462, 100, 34), 12))
-            using (SolidBrush b = new SolidBrush(Color.FromArgb(164, 152, 184)))
-            using (Pen edge = new Pen(Color.FromArgb(118, 104, 142), 4))
+            Box(g, 5.95f, 3.8f, 0, 0.72f, 0.72f, 0.22f, Stone, 0.5f, 0.12f, 50);
+            float angle = (-42 + 84 * _arm) * (float)Math.PI / 180, sx = (float)Math.Sin(angle), sz = (float)Math.Cos(angle);
+            for (int i = 0; i < 9; i++)
             {
-                g.FillPath(b, p);
-                g.DrawPath(edge, p);
+                Box(g, 6.24f + sx * i * 0.1f, 4.08f, 0.18f + sz * i * 0.1f, 0.15f, 0.15f, 0.15f, i > 6 ? Color.FromArgb(244, 92, 140) : Color.FromArgb(172, 116, 78), 0, 1, 0);
             }
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing && _island != null) { _island.Dispose(); }
+            base.Dispose(disposing);
         }
     }
 
@@ -328,7 +414,7 @@ namespace VmLootApp
             Controls.Add(_view);
             _view.MouseDown += delegate(object sender, MouseEventArgs e) { if (_view.Lever.Contains(e.Location)) { Pull(); } };
             _view.MouseMove += delegate(object sender, MouseEventArgs e) { _view.Cursor = _view.Lever.Contains(e.Location) ? Cursors.Hand : Cursors.Default; };
-            _timer.Interval = 15;
+            _timer.Interval = 25;
             _timer.Tick += delegate
             {
                 double now = _clock.Elapsed.TotalSeconds;
