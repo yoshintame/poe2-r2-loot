@@ -133,6 +133,30 @@ public static class SketchTests
         return false;
     }
 
+    private static void Alarms()
+    {
+        Check("alarm at 20, 10, 5 and 0", Alarm.Crossed(20.1, 20) && Alarm.Crossed(10.2, 9.9) && Alarm.Crossed(5.01, 4.99) && Alarm.Crossed(0.1, 0) ? 1 : 0, true);
+        Check("no alarm in between", Alarm.Crossed(100, 20.1) || Alarm.Crossed(20, 10.1) || Alarm.Crossed(0, 0) || Alarm.Crossed(4, 24) ? 0 : 1, true);
+        double charge = 100;
+        int rang = 0;
+        while (charge > 0) { double next = Power.Drain(charge, 0.1); if (Alarm.Crossed(charge, next)) { rang++; } charge = next; }
+        Check("four alarms per discharge", rang == 4 ? 1 : 0, true);
+        string folder = Path.Combine(Path.GetTempPath(), "alarm-" + Guid.NewGuid());
+        Directory.CreateDirectory(folder);
+        string mp3 = Path.Combine(folder, "my.MP3"), wav = Path.Combine(folder, "my.wav"), text = Path.Combine(folder, "my.txt");
+        foreach (string f in new string[] { mp3, wav, text }) { File.WriteAllText(f, f); }
+        Check("siren by default", Alarm.Custom(folder) == null ? 1 : 0, true);
+        Alarm.Choose(mp3, folder);
+        Alarm.Choose(wav, folder);
+        Check("the last chosen sound replaces the old one", Alarm.Custom(folder) == Path.Combine(folder, "alarm.wav") && !File.Exists(Path.Combine(folder, "alarm.mp3")) ? 1 : 0, true);
+        bool refused = false;
+        try { Alarm.Choose(text, folder); } catch (InvalidOperationException) { refused = true; }
+        Check("other files are refused and the sound stays", refused && Alarm.Custom(folder) != null ? 1 : 0, true);
+        Alarm.Reset(folder);
+        Check("back to the siren", Alarm.Custom(folder) == null ? 1 : 0, true);
+        Directory.Delete(folder, true);
+    }
+
     private static void Caterpillar()
     {
         CaterpillarWorld w = new CaterpillarWorld(1);
@@ -211,6 +235,7 @@ public static class SketchTests
         Check("no embedded drawing by default", SketchKey.Embedded() == null ? 1 : 0, true);
         if (args.Length > 0) { File.WriteAllBytes(args[0], Scream.Wave()); }
         Caterpillar();
+        Alarms();
         Console.WriteLine("sketch: " + _failed + " failed");
         return _failed == 0 ? 0 : 1;
     }

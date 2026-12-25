@@ -241,7 +241,7 @@ namespace VmLootApp
         private readonly AppConfig _config;
         private readonly ListView _list = new ListView();
         private readonly Button _refresh = new SkinButton(), _check = new SkinButton(), _release = new SkinButton();
-        private readonly Button _bindPad = new SkinButton(), _bindKey = new SkinButton(), _changeKey = new SkinButton(), _share = new SkinButton(), _music = new SkinButton();
+        private readonly Button _bindPad = new SkinButton(), _bindKey = new SkinButton(), _changeKey = new SkinButton(), _share = new SkinButton(), _music = new SkinButton(), _alarm = new SkinButton();
         private readonly Button _start = new MarkButton(Color.FromArgb(84, 174, 92)), _stop = new MarkButton(Color.FromArgb(218, 56, 48));
         private readonly SkinHeader _header = new SkinHeader();
         private readonly BatteryView _battery = new BatteryView();
@@ -274,7 +274,7 @@ namespace VmLootApp
             _timer.Tick += delegate { OnTick(); };
             _timer.Start();
             Shown += delegate { if (_config.Music) { PlayMusic(); } RefreshMachines(); };
-            FormClosed += delegate { Music.Stop(); };
+            FormClosed += delegate { Music.Stop(); Music.StopAlarm(); };
             FormClosing += OnClosing;
         }
 
@@ -318,11 +318,13 @@ namespace VmLootApp
             Label warning = new Label
             {
                 AutoSize = true, Anchor = AnchorStyles.Left, ForeColor = Skin.Soft, Margin = new Padding(8, 10, 0, 0),
-                Text = "Риск бана в PoE 2."
+                Text = "Риск бана."
             };
             bottom.Controls.Add(_changeKey);
             bottom.Controls.Add(_share);
             bottom.Controls.Add(_music);
+            Setup(_alarm, "Тревога", delegate { AlarmMenu(); });
+            bottom.Controls.Add(_alarm);
             bottom.Controls.Add(warning);
             AddRow(root, bottom, new RowStyle(SizeType.Absolute, 44));
             Skin.Apply(this);
@@ -643,7 +645,40 @@ namespace VmLootApp
         {
             double before = _config.Charge;
             _config.Charge = _battery.Value = Power.Drain(before, seconds);
-            if (before > 20 && _config.Charge <= 20) { Say("Осталось 20% заряда."); }
+            if (!Alarm.Crossed(before, _config.Charge)) { return; }
+            Say(_config.Charge > 0 ? "Мало заряда: " + Math.Ceiling(_config.Charge) + "%." : "Заряд кончился.");
+            PlayAlarm();
+        }
+
+        private void PlayAlarm()
+        {
+            string problem = Alarm.Play(Alarm.Folder);
+            if (problem != null) { Say("Звук тревоги не сыграл: " + problem); }
+        }
+
+        private void AlarmMenu()
+        {
+            ContextMenuStrip menu = new ContextMenuStrip();
+            menu.Items.Add("Послушать", null, delegate { PlayAlarm(); });
+            menu.Items.Add("Выбрать свой звук...", null, delegate { ChooseAlarm(); });
+            menu.Items.Add("Вернуть сирену", null, delegate
+            {
+                try { Alarm.Reset(Alarm.Folder); Say("Тревога: сирена."); }
+                catch (Exception ex) { Say("Не удалось убрать звук: " + ex.Message); }
+            }).Enabled = Alarm.Custom(Alarm.Folder) != null;
+            menu.Show(_alarm, new Point(0, -menu.PreferredSize.Height));
+        }
+
+        private void ChooseAlarm()
+        {
+            using (OpenFileDialog dialog = new OpenFileDialog { Filter = "Звук (*.mp3, *.wav)|*.mp3;*.wav", Title = "Звук тревоги" })
+            {
+                if (dialog.ShowDialog(this) != DialogResult.OK) { return; }
+                try { Alarm.Choose(dialog.FileName, Alarm.Folder); }
+                catch (Exception ex) { Say("Не удалось взять звук: " + ex.Message); return; }
+            }
+            Say("Свой звук тревоги выбран. Играет не больше 10 секунд.");
+            PlayAlarm();
         }
 
         private void OpenPlant()

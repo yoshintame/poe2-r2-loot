@@ -34,5 +34,20 @@ namespace VmLootApp
         }
 
         public static void Stop() { Send("close loot"); }
+
+        public static string PlayAlarm(string path, int longestMs)
+        {
+            StopAlarm();
+            int code = Send("open \"" + path + "\" type mpegvideo alias alarm");
+            if (code == 0)
+            {
+                Send("set alarm time format milliseconds");
+                code = Send("play alarm from 0 to " + longestMs);
+                if (code != 0) { code = Send("play alarm from 0"); }
+            }
+            return code == 0 ? null : "ошибка Windows " + code;
+        }
+
+        public static void StopAlarm() { Send("close alarm"); }
     }
 }
