@@ -220,6 +220,42 @@ namespace VmLootV1
         }
     }
 
+    public sealed class GuardedKeyPort : IKeyPort
+    {
+        private readonly IKeyPort _port;
+        private readonly KeyState _key = new KeyState();
+        private readonly object _sync = new object();
+        private bool _closing;
+
+        public GuardedKeyPort(IKeyPort port) { _port = port; }
+
+        public uint Press()
+        {
+            lock (_sync)
+            {
+                if (_closing) { throw new InvalidOperationException("Окно консоли закрывается."); }
+                _key.Begin();
+            }
+            return _key.Press(_port);
+        }
+
+        public uint Release() { return _key.Release(_port); }
+        public bool IsPressed() { return _port.IsPressed(); }
+        public void Dispose() { _port.Dispose(); }
+
+        internal void Close()
+        {
+            lock (_sync) { _closing = true; }
+            long deadline = Clock.Now + Clock.FromMs(Engine.StopTimeoutMs);
+            while (_key.Down && Clock.Now < deadline)
+            {
+                try { Release(); }
+                catch (Exception) { }
+                if (_key.Down) { Thread.Sleep(20); }
+            }
+        }
+    }
+
     // ---------------------------------------------------------------- поток одной ВМ
 
     public sealed class VmWorker
@@ -761,22 +797,25 @@ namespace VmLootV1
     public static class CloseGuard
     {
         private static Native.CtrlHandler _handler; // ссылка нужна, чтобы делегат не собрал GC
-        private static volatile Engine _engine;
+        private static volatile Action _cleanUp;
 
-        public static void Protect(Engine engine)
+        public static void Protect(Engine engine) { Protect(delegate { engine.Stop(); }); }
+        public static void Protect(GuardedKeyPort port) { Protect(port.Close); }
+
+        private static void Protect(Action cleanUp)
         {
-            _engine = engine;
+            _cleanUp = cleanUp;
             if (_handler != null) { return; }
             _handler = delegate(uint type)
             {
-                Engine e = _engine;
-                if (type >= 2 && e != null) { e.Stop(); }
+                Action action = _cleanUp;
+                if (type >= 2 && action != null) { action(); }
                 return false;
             };
             Native.SetConsoleCtrlHandler(_handler, true);
         }
 
-        public static void Clear() { _engine = null; }
+        public static void Clear() { _cleanUp = null; }
     }
 
     public static class Native
@@ -983,9 +1022,10 @@ function Test-KeyboardApi($Machine, $Monitor) {
     $windows = @(Get-Process -Name vmconnect -ErrorAction SilentlyContinue).Count
     Write-Host "  Активный процесс: $foreground. Открытых окон VMConnect: $windows."
 
-    $port = New-Object VmLootV1.CimKeyPort($Machine.Id, [uint32]$KeyCode)
+    $port = New-Object VmLootV1.GuardedKeyPort((New-Object VmLootV1.CimKeyPort($Machine.Id, [uint32]$KeyCode)))
     $ok = 0
     try {
+        [VmLootV1.CloseGuard]::Protect($port)
         for ($i = 1; $i -le 5; $i++) {
             if ($Monitor.Emergency) { throw 'Аварийная остановка.' }
             $hold = Get-Random -Minimum $HoldMinMs -Maximum ($HoldMaxMs + 1)
@@ -993,9 +1033,11 @@ function Test-KeyboardApi($Machine, $Monitor) {
             $press = $port.Press()
             $latency = $sw.Elapsed.TotalMilliseconds
             $down = $port.IsPressed()
-            $rest = [int]($hold - $sw.Elapsed.TotalMilliseconds)
-            if ($rest -gt 0) { Start-Sleep -Milliseconds $rest }
+            while (-not $Monitor.Emergency -and ($rest = [int]($hold - $sw.Elapsed.TotalMilliseconds)) -gt 0) {
+                Start-Sleep -Milliseconds ([Math]::Min(10, $rest))
+            }
             $release = $port.Release()
+            if ($Monitor.Emergency) { throw 'Аварийная остановка.' }
             $up = -not $port.IsPressed()
             $good = ($press -eq 0 -and $release -eq 0 -and $down -and $up)
             if ($good) { $ok++; $color = 'Green' } else { $color = 'Red' }
@@ -1005,6 +1047,7 @@ function Test-KeyboardApi($Machine, $Monitor) {
     }
     finally {
         try { [void]$port.Release() } catch { Write-Host "  Не удалось отпустить клавишу: $($_.Exception.Message)" -ForegroundColor Red }
+        [VmLootV1.CloseGuard]::Clear()
         $port.Dispose()
     }
     if ($ok -ne 5) { throw "API подтвердил только $ok нажатий из 5." }
