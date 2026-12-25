@@ -251,18 +251,19 @@ Test-Case '-Test: Ctrl+C retries the release and reports a stuck key' {
     }
 }
 
-function New-Pad([string]$Name, [bool]$Sony, [int]$PressAfterMs) {
-    $p = [pscustomobject]@{ Name = $Name; IsPhysicalSony = $Sony; PressAfter = $PressAfterMs }
-    $p | Add-Member ScriptMethod ReadR2 {
-        $t = $script:padClock.ElapsedMilliseconds - 1100
-        if ($t -ge $this.PressAfter -and $t -lt 2500) { 255 } else { 0 }
+function New-Pad([string]$Name, [bool]$Sony, [int]$PressAfterMs, [bool]$Fallback = $false, [int]$ReleaseAfterMs = 2500) {
+    $p = [pscustomobject]@{ Name = $Name; IsPhysicalSony = $Sony; IsFallback = $Fallback; PressAfter = $PressAfterMs; ReleaseAfter = $ReleaseAfterMs }
+    $p | Add-Member ScriptMethod Read {
+        $t = $global:padClock.ElapsedMilliseconds - 1100
+        if ($t -ge $this.PressAfter -and $t -lt $this.ReleaseAfter) { 255 } else { 0 }
     }
     $p
 }
-function Get-Pick($Pads) {
+function Get-Pick($Pads, [string]$Button = 'R2') {
     Set-Answers ''
-    $script:padClock = [Diagnostics.Stopwatch]::StartNew()
-    (Invoke-R2Calibration $Pads (New-Monitor)).Pad.Name
+    $global:output.Clear()
+    $global:padClock = [Diagnostics.Stopwatch]::StartNew()
+    (Invoke-Calibration $Pads (New-Monitor) $Button).Pad.Name
 }
 Test-Case 'calibration: Sony pad wins when the emulated pad reports first' {
     $pick = Get-Pick @((New-Pad 'xbox' $false 100), (New-Pad 'sony' $true 180))
@@ -271,6 +272,114 @@ Test-Case 'calibration: Sony pad wins when the emulated pad reports first' {
 Test-Case 'calibration: Xbox pad is used when Sony stays idle' {
     $pick = Get-Pick @((New-Pad 'xbox' $false 100), (New-Pad 'sony' $true 100000))
     Assert-True ($pick -eq 'xbox') "picked $pick"
+}
+
+Test-Case 'calibration: R2 prompts are unchanged' {
+    $global:prompts = @()
+    function Read-Host($Prompt) { $global:prompts += "$Prompt"; '' }
+    [void](Get-Pick @((New-Pad 'xbox' $false 100), (New-Pad 'sony' $true 100000)))
+    Assert-True ($global:prompts -contains '  Отпустите R2 и нажмите Enter') "prompt '$global:prompts'"
+    foreach ($line in 'Калибровка R2 (RT)', '  Нажмите R2 до упора и держите...', '  Отпустите R2...') {
+        Assert-True ($global:output -contains $line) "no line '$line'"
+    }
+}
+Test-Case 'calibration: DPadUp through XInput only' {
+    $global:prompts = @()
+    function Read-Host($Prompt) { $global:prompts += "$Prompt"; '' }
+    $pick = Get-Pick @((New-Pad 'xinput' $false 100), (New-Pad 'winmm' $false 100000 $true)) 'DPadUp'
+    Assert-True ($pick -eq 'xinput') "picked $pick"
+    Assert-True ($global:prompts -contains '  Отпустите стрелку вверх и нажмите Enter') "prompt '$global:prompts'"
+    Assert-True ($global:output -contains '  Нажмите стрелку вверх и держите...') 'press prompt'
+    Assert-True ((Get-Output) -notmatch 'R2|до упора') 'R2 wording is left'
+}
+Test-Case 'calibration: DPadUp through winmm only' {
+    $pick = Get-Pick @((New-Pad 'xinput' $false 100000), (New-Pad 'winmm' $false 100 $true)) 'DPadUp'
+    Assert-True ($pick -eq 'winmm') "picked $pick"
+}
+Test-Case 'calibration: XInput wins over winmm when both react' {
+    foreach ($late in 100, 180) {
+        $pick = Get-Pick @((New-Pad 'winmm' $false 100 $true), (New-Pad 'xinput' $false $late)) 'DPadUp'
+        Assert-True ($pick -eq 'xinput') "XInput at ${late}: picked $pick"
+    }
+}
+Test-Case 'calibration: XInput wins even when polling the winmm devices is slow' {
+    $slow = New-Pad 'absent' $false 100000 $true
+    $slow | Add-Member ScriptMethod Read { Start-Sleep -Milliseconds 200; -1 } -Force
+    $xinput = New-Pad 'xinput' $false 100
+    $xinput | Add-Member ScriptMethod Read { if ($global:winmmSeen -and $global:padClock.ElapsedMilliseconds -lt 3600) { 255 } else { 0 } } -Force
+    $winmm = New-Pad 'winmm' $false 100 $true
+    $winmm | Add-Member ScriptMethod Read {
+        $t = $global:padClock.ElapsedMilliseconds
+        if ($t -ge 1500 -and $t -lt 3600) { $global:winmmSeen = $true; 255 } else { 0 }
+    } -Force
+    $global:winmmSeen = $false
+    $pick = Get-Pick @($xinput, $winmm, $slow) 'DPadUp'
+    Assert-True ($pick -eq 'xinput') "picked $pick"
+}
+
+$source = ($functions | Where-Object { $_.Name -eq 'Invoke-Calibration' }).Extent.Text
+$quick = $source.Replace('TotalSeconds -gt 30', 'TotalSeconds -gt 2')
+Test-Case 'calibration: a button that is held at rest or never pressed is not accepted' {
+    Assert-True ($quick -ne $source) 'the time limit was not found'
+    . ([scriptblock]::Create($quick))
+    foreach ($after in -100000, 100000) {
+        $pads = @((New-Pad 'xinput' $false $after $false 200000), (New-Pad 'winmm' $false $after $true 200000))
+        Assert-Throws { Get-Pick $pads 'DPadUp' } '^Стрелка вверх не обнаружена за 30 секунд\..*режим геймпада \(XInput или DInput\)'
+        Assert-Throws { Get-Pick $pads 'R2' } '^R2 не обнаружена за 30 секунд\..*режим геймпада \(XInput или DInput\)'
+    }
+}
+
+$parameter = $ast.ParamBlock.Parameters | Where-Object { $_.Name.VariablePath.UserPath -eq 'Button' }
+$allowed = @(($parameter.Attributes | Where-Object { $_.TypeName.Name -eq 'ValidateSet' }).PositionalArguments | ForEach-Object { $_.Value })
+Test-Case '-Button: every allowed value has a source mapping and a Russian name' {
+    Assert-True ($allowed.Count -eq 15) "values $($allowed.Count)"
+    Assert-True (-not (Compare-Object $allowed ([Enum]::GetNames([VmLootV1.PadButton])))) 'ValidateSet and PadButton differ'
+    $names = @($allowed | ForEach-Object { (Get-ButtonText $_).Name })
+    Assert-True (@($names | Where-Object { $_ } | Select-Object -Unique).Count -eq 15) "names $names"
+    Assert-True ((Get-ButtonText 'dpadleft').Object -ceq 'стрелку влево') 'case or grammar'
+    Assert-True ((Get-ButtonText 'a').Title -ceq 'Кнопка A') 'case or grammar'
+}
+Test-Case '-Button: an invalid value is rejected' {
+    foreach ($bad in 'L2', 'Up', '', '1') { Assert-Throws { & $copy -ListVM -Button $bad } "'Button'" }
+}
+
+$main = $patched.Replace('New-Object VmLootV1.InputMonitor', 'New-FakeMonitor').Replace('[VmLootV1.Pads]::FindAll($Button)', 'Get-FakePad $Button')
+$main = $main.Replace('$Host.UI.RawUI.WindowTitle = "', '$global:title = "')
+$mainCopy = Join-Path ([IO.Path]::GetDirectoryName($Assembly)) 'main.ps1'
+[IO.File]::WriteAllText($mainCopy, $main, (New-Object Text.UTF8Encoding($true)))
+function Get-FakePad([VmLootV1.PadButton]$Button) {
+    $global:asked = $Button
+    $global:padClock = [Diagnostics.Stopwatch]::StartNew()
+    $p = New-Pad 'pad' $false 100
+    $p | Add-Member ScriptMethod Dispose { }
+    return , @($p)
+}
+function New-FakeMonitor {
+    $m = [pscustomobject]@{ Emergency = $false; HotkeyRegistered = $true; Engine = $null }
+    $m | Add-Member ScriptMethod Start { }
+    $m | Add-Member ScriptMethod Quit { }
+    $m | Add-Member ScriptMethod Watch { param($Pad, $On, $Off) }
+    $m | Add-Member ScriptMethod Attach { param($Engine) $this.Engine = $Engine }
+    $m | Add-Member ScriptProperty PadLost { $this.Engine.SignalStop(); $false }
+    $m
+}
+Test-Case '-Button: a full start uses DPadUp by default and R2 on request' {
+    foreach ($m in $all) { Reset-Vm $m }
+    $cases = @(
+        @{ Args = @{}; Button = 'DPadUp'; Object = 'стрелку вверх'; Title = 'Стрелка вверх: ожидание | vm1=0' },
+        @{ Args = @{ Button = 'R2' }; Button = 'R2'; Object = 'R2'; Title = 'R2: ожидание | vm1=0' }
+    )
+    foreach ($c in $cases) {
+        Set-Answers ''
+        $global:output.Clear(); $global:asked = $null; $global:title = $null; $global:LASTEXITCODE = 0
+        $arguments = $c.Args
+        & $mainCopy -VMName 'vm1' @arguments | Out-Null
+        Assert-True ($LASTEXITCODE -eq 0) "exit ${LASTEXITCODE}: $(Get-Output)"
+        Assert-True ("$global:asked" -eq $c.Button) "asked for $global:asked"
+        Assert-True ((Get-Output).Contains("  Удерживайте $($c.Object): идут нажатия.")) "ready message: $(Get-Output)"
+        Assert-True ($global:title -ceq $c.Title) "title '$global:title'"
+        if ($c.Button -ne 'R2') { Assert-True ((Get-Output) -notmatch 'R2') 'R2 wording is left' }
+    }
 }
 
 Write-Host "script: $script:passed passed, $script:failed failed"

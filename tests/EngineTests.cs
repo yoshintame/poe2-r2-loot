@@ -608,6 +608,80 @@ public static class Tests
         Check(missing.Contains("keyState"), "missing state: " + missing);
     }
 
+    private static readonly Dictionary<string, int> Masks = new Dictionary<string, int>
+    {
+        { "DPadUp", 0x0001 }, { "DPadDown", 0x0002 }, { "DPadLeft", 0x0004 }, { "DPadRight", 0x0008 },
+        { "Start", 0x0010 }, { "Back", 0x0020 }, { "LS", 0x0040 }, { "RS", 0x0080 }, { "LB", 0x0100 }, { "RB", 0x0200 },
+        { "A", 0x1000 }, { "B", 0x2000 }, { "X", 0x4000 }, { "Y", 0x8000 }
+    };
+
+    public static void Button_XInputMaskMapping()
+    {
+        Check(Enum.GetNames(typeof(PadButton)).Length == Masks.Count + 1, "a button is not covered");
+        foreach (KeyValuePair<string, int> m in Masks)
+        {
+            PadButton button = (PadButton)Enum.Parse(typeof(PadButton), m.Key);
+            Check(XInputPad.Decode(button, (ushort)m.Value, 0) == 255, m.Key + " is not seen");
+            Check(XInputPad.Decode(button, 0xFFFF, 255) == 255, m.Key + " is not seen among others");
+            Check(XInputPad.Decode(button, 0, 0) == 0, m.Key + " at rest");
+            Check(XInputPad.Decode(button, (ushort)(0xFFFF & ~m.Value), 255) == 0, m.Key + " reacts to another button or trigger");
+        }
+    }
+
+    public static void Button_R2UsesOnlyTheTrigger()
+    {
+        foreach (byte v in new List<byte> { 0, 1, 89, 255 })
+        {
+            Check(XInputPad.Decode(PadButton.R2, 0, v) == v, "trigger " + v);
+            Check(XInputPad.Decode(PadButton.R2, 0xFFFF, v) == v, "buttons change the trigger " + v);
+        }
+    }
+
+    public static void Button_PovMapping()
+    {
+        List<uint> angles = new List<uint> { 0, 4500, 9000, 13500, 18000, 22500, 27000, 31500, 0xFFFF, 0xFFFFFFFF, 36000 };
+        Dictionary<PadButton, List<uint>> held = new Dictionary<PadButton, List<uint>>
+        {
+            { PadButton.DPadUp, new List<uint> { 31500, 0, 4500 } },
+            { PadButton.DPadRight, new List<uint> { 4500, 9000, 13500 } },
+            { PadButton.DPadDown, new List<uint> { 13500, 18000, 22500 } },
+            { PadButton.DPadLeft, new List<uint> { 22500, 27000, 31500 } }
+        };
+        foreach (PadButton button in Enum.GetValues(typeof(PadButton)))
+        {
+            Check(PovPad.Supports(button) == held.ContainsKey(button), button + " support");
+            foreach (uint pov in angles)
+            {
+                int expected = held.ContainsKey(button) && held[button].Contains(pov) ? 255 : 0;
+                Check(PovPad.Decode(button, pov) == expected, button + " at " + pov);
+            }
+        }
+    }
+
+    public static void Button_JoyInfoIs52Bytes()
+    {
+        Type info = typeof(PovPad).GetNestedType("JoyInfo", Any);
+        Check(System.Runtime.InteropServices.Marshal.SizeOf(info) == 52, "size");
+        Check(System.Runtime.InteropServices.Marshal.OffsetOf(info, "Pov").ToInt32() == 40, "POV offset");
+    }
+
+    public static void Button_SourcesForEachButton()
+    {
+        foreach (PadButton button in Enum.GetValues(typeof(PadButton)))
+        {
+            if (button == PadButton.R2) { continue; }
+            PadSource[] all = Pads.FindAll(button);
+            Check(all.Count(delegate(PadSource p) { return p is XInputPad && !p.IsFallback; }) == 4, button + ": XInput slots");
+            int pov = all.Count(delegate(PadSource p) { return p is PovPad && p.IsFallback; });
+            Check(pov == (button.ToString().StartsWith("DPad") ? 16 : 0), button + ": winmm devices " + pov);
+            Check(all.Length == 4 + pov, button + ": extra sources");
+        }
+        string library = "";
+        try { Pads.FindAll(PadButton.R2); }
+        catch (DllNotFoundException ex) { library = ex.Message; }
+        Check(library.Contains("hid"), "R2 does not look for Sony pads: " + library);
+    }
+
     public static int Main(string[] args)
     {
         int passed = 0, failed = 0;

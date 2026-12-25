@@ -1,7 +1,8 @@
 ﻿#Requires -Version 5.1
 <#
 .SYNOPSIS
-    Пока удерживается R2 на геймпаде основного ПК, повторно нажимает клавишу 9 в выбранных ВМ Hyper-V.
+    Пока удерживается выбранная кнопка на геймпаде основного ПК (по умолчанию стрелка вверх на крестовине),
+    повторно нажимает клавишу 9 в выбранных ВМ Hyper-V.
 
 .DESCRIPTION
     Ввод идёт через WMI/CIM: root\virtualization\v2, класс Msvm_Keyboard, методы PressKey и ReleaseKey.
@@ -13,23 +14,32 @@
 
 .PARAMETER VMName
     Имена ВМ через запятую. Без параметра скрипт покажет список и спросит.
+.PARAMETER Button
+    Кнопка геймпада, которую надо удерживать: DPadUp (по умолчанию, стрелка вверх), DPadDown, DPadLeft, DPadRight,
+    A, B, X, Y, LB, RB, LS, RS, Back, Start или R2. На основном ПК кнопка сохраняет свою обычную функцию.
+    Крестовина читается в режимах геймпада XInput и DInput, остальные кнопки только в XInput.
+    R2 читается также напрямую с DualShock 4 и DualSense.
 .PARAMETER Test
-    Проверка на одной ВМ: 5 нажатий через API, затем работа от R2 только с этой ВМ.
+    Проверка на одной ВМ: 5 нажатий через API, затем работа от кнопки геймпада только с этой ВМ.
 .PARAMETER ListVM
     Показать ВМ и выйти.
 .PARAMETER ReleaseOnly
     Только отпустить клавишу в выбранных ВМ и выйти (если процесс был убит через Диспетчер задач).
 .PARAMETER CutHoldOnRelease
-    При отпускании R2 сразу отпускать и уже нажатую клавишу. По умолчанию она додерживается (не дольше HoldMaxMs).
+    При отпускании кнопки геймпада сразу отпускать и уже нажатую клавишу. По умолчанию она додерживается (не дольше HoldMaxMs).
 
 .EXAMPLE
     powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\PoE2-R2-Loot.ps1 -Test
 .EXAMPLE
     powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\PoE2-R2-Loot.ps1 -VMName "VM1,VM2,VM3"
+.EXAMPLE
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\PoE2-R2-Loot.ps1 -VMName "VM1,VM2,VM3" -Button R2
 #>
 [CmdletBinding()]
 param(
     [string[]]$VMName,
+    [ValidateSet('DPadUp', 'DPadDown', 'DPadLeft', 'DPadRight', 'A', 'B', 'X', 'Y', 'LB', 'RB', 'LS', 'RS', 'Back', 'Start', 'R2')]
+    [string]$Button = 'DPadUp',
     [switch]$Test,
     [switch]$ListVM,
     [switch]$ReleaseOnly,
@@ -347,7 +357,7 @@ namespace VmLootV1
             }
         }
 
-        // false: R2 отпущена или остановка, это нажатие отменяется, а не откладывается.
+        // false: кнопка геймпада отпущена или остановка, это нажатие отменяется, а не откладывается.
         private bool WaitForStart(long generation)
         {
             while (true)
@@ -581,11 +591,20 @@ namespace VmLootV1
 
     // ---------------------------------------------------------------- геймпады (только чтение)
 
+    public enum PadButton
+    {
+        R2 = 0,
+        DPadUp = 0x0001, DPadDown = 0x0002, DPadLeft = 0x0004, DPadRight = 0x0008,
+        Start = 0x0010, Back = 0x0020, LS = 0x0040, RS = 0x0080, LB = 0x0100, RB = 0x0200,
+        A = 0x1000, B = 0x2000, X = 0x4000, Y = 0x8000
+    }
+
     public abstract class PadSource : IDisposable
     {
         public string Name { get; protected set; }
         public bool IsPhysicalSony { get; protected set; }
-        public abstract int ReadR2(); // 0..255, -1 = нет связи
+        public bool IsFallback { get; protected set; }
+        public abstract int Read(); // 0..255, -1 = нет связи
         public virtual void Dispose() { }
     }
 
@@ -604,20 +623,84 @@ namespace VmLootV1
         private static extern uint XInputGetState(uint index, out State state);
 
         private readonly uint _index;
+        private readonly PadButton _button;
         private long _retryAt;
 
-        public XInputPad(uint index)
+        public XInputPad(uint index, PadButton button)
         {
             _index = index;
+            _button = button;
             Name = "Xbox/XInput, слот " + (index + 1);
         }
 
-        public override int ReadR2()
+        public static int Decode(PadButton button, ushort buttons, byte rightTrigger)
+        {
+            if (button == PadButton.R2) { return rightTrigger; }
+            return (buttons & (int)button) != 0 ? 255 : 0;
+        }
+
+        public override int Read()
         {
             // Опрос пустого слота дорогой, поэтому не чаще двух раз в секунду.
             if (_retryAt != 0 && Clock.Now < _retryAt) { return -1; }
             State s;
-            if (XInputGetState(_index, out s) == 0) { _retryAt = 0; return s.RightTrigger; }
+            if (XInputGetState(_index, out s) == 0) { _retryAt = 0; return Decode(_button, s.Buttons, s.RightTrigger); }
+            _retryAt = Clock.Now + Clock.FromMs(500);
+            return -1;
+        }
+    }
+
+    public sealed class PovPad : PadSource
+    {
+        [StructLayout(LayoutKind.Sequential)]
+        private struct JoyInfo
+        {
+            public uint Size, Flags, X, Y, Z, R, U, V, Buttons, ButtonNumber, Pov, Reserved1, Reserved2;
+        }
+
+        [DllImport("winmm.dll")]
+        private static extern uint joyGetPosEx(uint id, ref JoyInfo info);
+
+        private readonly uint _id;
+        private readonly PadButton _button;
+        private long _retryAt;
+
+        public PovPad(uint id, PadButton button)
+        {
+            _id = id;
+            _button = button;
+            IsFallback = true;
+            Name = "DInput/winmm, устройство " + (id + 1);
+        }
+
+        private static int Angle(PadButton button)
+        {
+            switch (button)
+            {
+                case PadButton.DPadUp: return 0;
+                case PadButton.DPadRight: return 9000;
+                case PadButton.DPadDown: return 18000;
+                case PadButton.DPadLeft: return 27000;
+                default: return -1;
+            }
+        }
+
+        public static bool Supports(PadButton button) { return Angle(button) >= 0; }
+
+        public static int Decode(PadButton button, uint pov)
+        {
+            if (!Supports(button) || pov >= 36000) { return 0; }
+            int distance = Math.Abs((int)pov - Angle(button));
+            return Math.Min(distance, 36000 - distance) <= 4500 ? 255 : 0;
+        }
+
+        public override int Read()
+        {
+            if (_retryAt != 0 && Clock.Now < _retryAt) { return -1; }
+            JoyInfo info = new JoyInfo();
+            info.Size = (uint)Marshal.SizeOf(typeof(JoyInfo));
+            info.Flags = 0xFF;
+            if (joyGetPosEx(_id, ref info) == 0) { _retryAt = 0; return Decode(_button, info.Pov); }
             _retryAt = Clock.Now + Clock.FromMs(500);
             return -1;
         }
@@ -665,7 +748,7 @@ namespace VmLootV1
             return offset < length ? b[offset] : -1;
         }
 
-        public override int ReadR2()
+        public override int Read()
         {
             // Полные отчёты идут непрерывно. Если они пропали, считаем R2 отпущенной.
             if (_continuous && Clock.ToMs(Clock.Now - Interlocked.Read(ref _lastReport)) > 500) { return -1; }
@@ -723,16 +806,17 @@ namespace VmLootV1
 
     public static class Pads
     {
-        public static PadSource[] FindAll()
+        public static PadSource[] FindAll(PadButton button)
         {
             List<PadSource> all = new List<PadSource>();
-            for (uint i = 0; i < 4; i++) { all.Add(new XInputPad(i)); }
-            all.AddRange(SonyPad.Find());
+            for (uint i = 0; i < 4; i++) { all.Add(new XInputPad(i, button)); }
+            if (button == PadButton.R2) { all.AddRange(SonyPad.Find()); }
+            if (PovPad.Supports(button)) { for (uint i = 0; i < 16; i++) { all.Add(new PovPad(i, button)); } }
             return all.ToArray();
         }
     }
 
-    // ---------------------------------------------------------------- опрос R2 и горячая клавиша
+    // ---------------------------------------------------------------- опрос кнопки геймпада и горячая клавиша
 
     public sealed class InputMonitor
     {
@@ -778,9 +862,9 @@ namespace VmLootV1
                     Engine engine = _engine;
                     if (pad != null && engine != null)
                     {
-                        int v = pad.ReadR2();
+                        int v = pad.Read();
                         PadLost = v < 0;
-                        if (v >= 0 && v <= _off) { armed = true; } // сначала R2 должна быть отпущена
+                        if (v >= 0 && v <= _off) { armed = true; } // сначала кнопка должна быть отпущена
                         bool want = armed && v >= 0 && (held ? v > _off : v >= _on);
                         if (want != held) { held = want; engine.SetActive(want); }
                     }
@@ -1149,21 +1233,39 @@ function Get-PadPeak($Pads, [int]$Milliseconds) {
     for ($i = 0; $i -lt $max.Count; $i++) { $max[$i] = -1 }
     $sw = [Diagnostics.Stopwatch]::StartNew()
     while ($sw.ElapsedMilliseconds -lt $Milliseconds) {
-        for ($i = 0; $i -lt $Pads.Count; $i++) { $max[$i] = [Math]::Max($max[$i], $Pads[$i].ReadR2()) }
+        for ($i = 0; $i -lt $Pads.Count; $i++) { $max[$i] = [Math]::Max($max[$i], $Pads[$i].Read()) }
         Start-Sleep -Milliseconds 10
     }
     return , $max
 }
 
-function Invoke-R2Calibration($Pads, $Monitor) {
-    Write-Step 'Калибровка R2 (RT)'
-    [void](Read-Host '  Отпустите R2 и нажмите Enter')
+function Get-ButtonText([string]$Button) {
+    $names = @{
+        DPadUp = 'стрелка вверх'; DPadDown = 'стрелка вниз'; DPadLeft = 'стрелка влево'; DPadRight = 'стрелка вправо'
+        A = 'кнопка A'; B = 'кнопка B'; X = 'кнопка X'; Y = 'кнопка Y'; LB = 'кнопка LB'; RB = 'кнопка RB'
+        LS = 'кнопка LS (нажатие левого стика)'; RS = 'кнопка RS (нажатие правого стика)'
+        Back = 'кнопка Back'; Start = 'кнопка Start'; R2 = 'R2'
+    }
+    $name = $names[$Button]
+    [pscustomobject]@{
+        Name   = $name
+        Title  = $name.Substring(0, 1).ToUpper() + $name.Substring(1)
+        Object = $name -replace '^стрелка', 'стрелку' -replace '^кнопка', 'кнопку'
+    }
+}
+
+function Invoke-Calibration($Pads, $Monitor, [string]$Button) {
+    $text = Get-ButtonText $Button
+    if ($Button -eq 'R2') { $title = 'Калибровка R2 (RT)'; $hold = 'Нажмите R2 до упора и держите...' }
+    else { $title = "Калибровка: $($text.Name)"; $hold = "Нажмите $($text.Object) и держите..." }
+    Write-Step $title
+    [void](Read-Host "  Отпустите $($text.Object) и нажмите Enter")
     $rest = Get-PadPeak $Pads 1000
     if (@($rest | Where-Object { $_ -ge 0 }).Count -eq 0) {
         Write-Host '  Геймпад пока молчит. Если он подключён, просто продолжайте.' -ForegroundColor Yellow
     }
 
-    Write-Host '  Нажмите R2 до упора и держите...' -ForegroundColor Yellow
+    Write-Host "  $hold" -ForegroundColor Yellow
     $pick = -1
     $first = -1
     $window = $null
@@ -1171,35 +1273,37 @@ function Invoke-R2Calibration($Pads, $Monitor) {
     while ($pick -lt 0) {
         if ($Monitor.Emergency) { throw 'Аварийная остановка.' }
         if ($first -lt 0 -and $sw.Elapsed.TotalSeconds -gt 30) {
-            throw 'R2 не обнаружена за 30 секунд. Проверьте подключение; HidHide может скрывать геймпад от PowerShell.'
+            throw "$($text.Title) не обнаружена за 30 секунд. Проверьте подключение и режим геймпада (XInput или DInput); HidHide может скрывать геймпад от PowerShell."
         }
+        $expired = $first -ge 0 -and $window.ElapsedMilliseconds -ge 150
         # Физический DualShock/DualSense важнее виртуального Xbox-геймпада от Steam или DS4Windows
-        $order = @(0..($Pads.Count - 1) | Sort-Object { -not $Pads[$_].IsPhysicalSony }, { $_ })
+        $order = @(0..($Pads.Count - 1) | Sort-Object { -not $Pads[$_].IsPhysicalSony }, { $Pads[$_].IsFallback }, { $_ })
         foreach ($i in $order) {
             $base = [Math]::Max(0, $rest[$i])
-            if ($base -lt 100 -and $Pads[$i].ReadR2() -ge $base + 80) {
+            if ($base -lt 100 -and $Pads[$i].Read() -ge $base + 80) {
                 if ($Pads[$i].IsPhysicalSony) { $pick = $i; break }
                 if ($first -lt 0) { $first = $i; $window = [Diagnostics.Stopwatch]::StartNew() }
+                elseif ($Pads[$first].IsFallback -and -not $Pads[$i].IsFallback) { $first = $i }
             }
         }
-        if ($pick -lt 0 -and $first -ge 0 -and $window.ElapsedMilliseconds -ge 150) { $pick = $first }
+        if ($pick -lt 0 -and $expired) { $pick = $first }
         Start-Sleep -Milliseconds 10
     }
     Start-Sleep -Milliseconds 300
     $peak = (Get-PadPeak $Pads 700)[$pick]
     $base = [Math]::Max(0, $rest[$pick])
     $range = $peak - $base
-    if ($range -lt 60) { throw 'R2 отпущена слишком рано. Запустите скрипт ещё раз и держите до сообщения.' }
+    if ($range -lt 60) { throw "$($text.Title) отпущена слишком рано. Запустите скрипт ещё раз и держите до сообщения." }
     $on = $base + [int]($range * 0.35)
     $off = $base + [int]($range * 0.20)
 
-    Write-Host '  Отпустите R2...' -ForegroundColor Yellow
+    Write-Host "  Отпустите $($text.Object)..." -ForegroundColor Yellow
     $sw.Restart()
     while ($true) {
-        $value = $Pads[$pick].ReadR2()
+        $value = $Pads[$pick].Read()
         if ($value -ge 0 -and $value -le $off) { break }
         if ($Monitor.Emergency) { throw 'Аварийная остановка.' }
-        if ($sw.Elapsed.TotalSeconds -gt 15) { throw 'R2 не вернулась в исходное положение. Повторите калибровку.' }
+        if ($sw.Elapsed.TotalSeconds -gt 15) { throw "$($text.Title) не вернулась в исходное положение. Повторите калибровку." }
         Start-Sleep -Milliseconds 10
     }
     Write-Host ("  {0}: покой {1}, максимум {2}, включение от {3}, выключение до {4}." -f $Pads[$pick].Name, $base, $peak, $on, $off) -ForegroundColor Green
@@ -1250,8 +1354,9 @@ try {
 
     if ($Test) { Test-KeyboardApi $selected[0] $monitor }
 
-    $pads = [VmLootV1.Pads]::FindAll()
-    $calibration = Invoke-R2Calibration $pads $monitor
+    $pads = [VmLootV1.Pads]::FindAll($Button)
+    $calibration = Invoke-Calibration $pads $monitor $Button
+    $buttonText = Get-ButtonText $Button
 
     $settings = New-Object VmLootV1.Settings
     $settings.HoldMin = $HoldMinMs; $settings.HoldMax = $HoldMaxMs
@@ -1266,7 +1371,7 @@ try {
     $monitor.Watch($calibration.Pad, $calibration.On, $calibration.Off)
 
     Write-Step ('Готово. ВМ: ' + ($names -join ', '))
-    Write-Host '  Удерживайте R2: идут нажатия. Отпустите: новые нажатия прекращаются.'
+    Write-Host "  Удерживайте $($buttonText.Object): идут нажатия. Отпустите: новые нажатия прекращаются."
     Write-Host '  Ctrl+Shift+F11: аварийная остановка. Ctrl+C: обычный выход.'
     if (-not $monitor.HotkeyRegistered) {
         Write-Host '  Ctrl+Shift+F11 занята другой программой, поэтому отслеживается прямым опросом. Проверьте её до игры.' -ForegroundColor Yellow
@@ -1282,7 +1387,7 @@ try {
             if ($lost) { Write-Host '  Нет связи с геймпадом, нажатия остановлены.' -ForegroundColor Yellow }
             else { Write-Host '  Геймпад снова на связи.' -ForegroundColor Green }
         }
-        if ($engine.Active) { $state = 'R2: ЛУТ' } else { $state = 'R2: ожидание' }
+        if ($engine.Active) { $state = "$($buttonText.Title): ЛУТ" } else { $state = "$($buttonText.Title): ожидание" }
         $counts = @($engine.Workers | ForEach-Object { '{0}={1}' -f $_.Name, $_.Presses }) -join '  '
         $Host.UI.RawUI.WindowTitle = "$state | $counts"
         Start-Sleep -Milliseconds 100
