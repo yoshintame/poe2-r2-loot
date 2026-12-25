@@ -277,7 +277,7 @@ namespace VmLootApp
         private readonly string _keyPath;
         private readonly SketchCanvas _canvas = new SketchCanvas();
         private readonly Label _text = new Label();
-        private readonly Button _clear = new SkinButton(), _restart = new SkinButton(), _done = new SkinButton();
+        private readonly Button _clear = new SkinButton(), _restart = new SkinButton(), _done = new SkinButton(), _play = new SkinButton();
         private readonly List<Sketch> _samples;
         private readonly Task<Scream> _scream;
         private Sketch _first;
@@ -308,7 +308,11 @@ namespace VmLootApp
             _clear.Click += delegate { _canvas.Clear(); };
             _restart.Click += delegate { _first = null; _canvas.Clear(); ShowStep(null); };
             _done.Click += delegate { Done(); };
-            Controls.AddRange(new Control[] { _text, _canvas, _clear, _restart, _done });
+            _play.SetBounds(160, 474, 240, 34);
+            _play.Text = "Или накормить гусеничку";
+            _play.Visible = samples != null;
+            _play.Click += delegate { PlayGame(); };
+            Controls.AddRange(new Control[] { _text, _canvas, _clear, _restart, _done, _play });
             Skin.Apply(this);
             AcceptButton = _done;
             if (samples != null)
@@ -322,7 +326,7 @@ namespace VmLootApp
         private void ShowStep(string note)
         {
             _restart.Visible = _first != null;
-            _text.Text = note ?? (_samples != null ? "Нарисуйте секретный рисунок и нажмите «Готово»."
+            _text.Text = note ?? (_samples != null ? "Нарисуйте секретный рисунок и нажмите «Готово». Не знаете его? Накормите гусеничку: " + GameForm.Goal + " яблочек, и дверь откроется."
                 : _first == null ? "Придумайте рисунок для друзей. Программа будет спрашивать его у них при каждом запуске. Важна только форма."
                 : "Теперь повторите тот же рисунок, чтобы проверить, что он получается.");
         }
@@ -361,6 +365,16 @@ namespace VmLootApp
             try { SketchKey.Save(_keyPath, new Sketch[] { _first, drawn }); }
             catch (Exception ex) { ShowStep("Не удалось сохранить рисунок: " + ex.Message); return; }
             Finish();
+        }
+
+        private void PlayGame()
+        {
+            Music.Stop();
+            using (GameForm game = new GameForm(true, true, 0))
+            {
+                if (game.ShowDialog(this) == DialogResult.OK) { Finish(); return; }
+            }
+            Music.Play(Music.TensionPath);
         }
 
         private void Finish()

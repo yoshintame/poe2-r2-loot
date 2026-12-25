@@ -20,7 +20,7 @@ irm https://raw.githubusercontent.com/yoshintame/poe2-r2-loot/main/install.ps1 |
 irm https://raw.githubusercontent.com/yoshintame/poe2-r2-loot/main/friend.ps1 | iex
 ```
 
-Эта версия при каждом запуске требует нарисовать секретный рисунок, совпадение от 85%. Место и размер не важны. Рисунок лежит в `friend.key`: он сжат, но не зашифрован, это защита от любопытных.
+Эта версия при каждом запуске требует нарисовать секретный рисунок, совпадение от 85%. Место и размер не важны. Вместо рисунка можно выиграть в мини-игре: накормить гусеничку 15 яблочками. Рисунок лежит в `friend.key`: он сжат, но не зашифрован, это защита от любопытных.
 
 Чтобы сменить рисунок, нажмите в программе «Сменить рисунок» и положите скопированный код в `friend.key`. Друзья получат его, когда выполнят команду ещё раз.
 
@@ -36,7 +36,7 @@ Ctrl+Shift+F11 аварийно останавливает нажатия. Ес�
 
 ## Музыка
 
-"Local Forecast - Elevator", "Interloper" Kevin MacLeod (incompetech.com)
+"Local Forecast - Elevator", "Interloper", "Monkeys Spinning Monkeys" Kevin MacLeod (incompetech.com)
 Licensed under Creative Commons: By Attribution 4.0 License
 http://creativecommons.org/licenses/by/4.0/
 

@@ -23,6 +23,7 @@ namespace VmLootApp
         public int StaggerMin = 25, StaggerMax = 40;
         public int GapMin = 40, GapMax = 80;
         public bool Music = true;
+        public int GameBest;
 
         public static string DefaultPath
         {
@@ -322,6 +323,8 @@ namespace VmLootApp
             AddRow(root, bottom, new RowStyle(SizeType.Absolute, 44));
             Skin.Apply(this);
             _header.Moving = true;
+            _header.Cursor = Cursors.Hand;
+            _header.Click += delegate { PlayGame(); };
         }
 
         protected override void OnLoad(EventArgs e)
@@ -626,6 +629,19 @@ namespace VmLootApp
             ShowMusic();
             SaveConfig();
             if (_config.Music) { PlayMusic(); } else { Music.Stop(); }
+        }
+
+        private void PlayGame()
+        {
+            if (_mode != Mode.Idle) { return; }
+            Music.Stop();
+            using (GameForm game = new GameForm(false, _config.Music, _config.GameBest))
+            {
+                game.ShowDialog(this);
+                _config.GameBest = game.Best;
+            }
+            SaveConfig();
+            if (_config.Music) { Music.Play(Music.DefaultPath); }
         }
 
         private void Copy(string text, string done)

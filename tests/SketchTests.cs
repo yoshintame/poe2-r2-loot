@@ -111,6 +111,62 @@ public static class SketchTests
         Check("other drawings are rejected", wrong == 0 ? 1 : 0, true);
     }
 
+    private static bool Reach(CaterpillarWorld w)
+    {
+        Point[] ways = { new Point(1, 0), new Point(-1, 0), new Point(0, 1), new Point(0, -1) };
+        Dictionary<Point, Point> from = new Dictionary<Point, Point>();
+        Queue<Point> queue = new Queue<Point>();
+        queue.Enqueue(w.Body[0]);
+        from[w.Body[0]] = w.Body[0];
+        while (queue.Count > 0)
+        {
+            Point p = queue.Dequeue();
+            if (p == w.Apple) { while (from[p] != w.Body[0]) { p = from[p]; } w.Turn(p.X - w.Body[0].X, p.Y - w.Body[0].Y); return true; }
+            foreach (Point d in ways)
+            {
+                Point n = new Point(p.X + d.X, p.Y + d.Y);
+                if (n.X < 0 || n.Y < 0 || n.X >= CaterpillarWorld.Columns || n.Y >= CaterpillarWorld.Rows || from.ContainsKey(n) || w.Body.Contains(n)) { continue; }
+                from[n] = p;
+                queue.Enqueue(n);
+            }
+        }
+        return false;
+    }
+
+    private static void Caterpillar()
+    {
+        CaterpillarWorld w = new CaterpillarWorld(1);
+        w.Turn(-1, 0);
+        w.Step();
+        Check("cannot turn back", !w.Dead && w.Body[0] == new Point(7, 6) && w.Body.Count == 4 ? 1 : 0, true);
+        w.Apple = new Point(8, 6);
+        Check("eats and grows", w.Step() && w.Score == 1 && w.Body.Count == 5 && w.Before.Count == 5 && !w.Body.Contains(w.Apple) ? 1 : 0, true);
+        w.Apple = new Point(0, 0);
+        w.Turn(0, 1); w.Step(); w.Turn(-1, 0); w.Step(); w.Turn(0, -1); w.Step();
+        Check("bites itself", w.Dead ? 1 : 0, true);
+        w = new CaterpillarWorld(2);
+        w.Apple = new Point(0, 0);
+        for (int i = 0; i < 11; i++) { w.Step(); }
+        Check("reaches the fence alive", !w.Dead && w.Body[0].X == CaterpillarWorld.Columns - 1 ? 1 : 0, true);
+        w.Step();
+        Check("the fence stops it", w.Dead ? 1 : 0, true);
+        w = new CaterpillarWorld(3);
+        w.Apple = new Point(0, 0);
+        w.Turn(0, 1); w.Step(); w.Turn(-1, 0); w.Step(); w.Turn(0, -1); w.Step();
+        Check("follows its own tail", !w.Dead ? 1 : 0, true);
+        int won = 0;
+        double seconds = 0;
+        for (int seed = 0; seed < 50; seed++)
+        {
+            CaterpillarWorld g = new CaterpillarWorld(seed);
+            double ms = 0;
+            for (int i = 0; i < 3000 && !g.Dead && g.Score < GameForm.Goal; i++) { Reach(g); ms += g.StepMs; g.Step(); }
+            if (g.Score >= GameForm.Goal) { won++; seconds += ms / 1000; }
+        }
+        Console.WriteLine("caterpillar: a simple bot won " + won + "/50, " + (seconds / Math.Max(1, won)).ToString("N0") + " s on average");
+        Check("the goal can be reached", won >= 45 ? 1 : 0, true);
+    }
+
     private static void Check(string name, double score, bool pass)
     {
         bool ok = score >= Sketch.PassScore == pass;
@@ -154,6 +210,7 @@ public static class SketchTests
         Check("shared code is short, " + code.Length, code.Length < 3000 ? 1 : 0, true);
         Check("no embedded drawing by default", SketchKey.Embedded() == null ? 1 : 0, true);
         if (args.Length > 0) { File.WriteAllBytes(args[0], Scream.Wave()); }
+        Caterpillar();
         Console.WriteLine("sketch: " + _failed + " failed");
         return _failed == 0 ? 0 : 1;
     }

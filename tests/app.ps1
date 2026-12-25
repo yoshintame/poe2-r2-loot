@@ -28,6 +28,11 @@ $watch = [Diagnostics.Stopwatch]::StartNew()
 $scream.Play($lock)
 if ($watch.Elapsed.TotalSeconds -lt 2 -or $watch.Elapsed.TotalSeconds -gt 8) { throw "The scream took $($watch.Elapsed.TotalSeconds) s." }
 $lock.Close()
+$game = New-Object VmLootApp.GameForm($true, $false, 0)
+Save-Form $game 'game' 2
+[void]$game.GetType().GetMethod('Begin', [Reflection.BindingFlags]'NonPublic,Instance').Invoke($game, @())
+Save-Form $game 'play' 1
+$game.Close()
 
 try { Set-DisplayResolution -Width 1920 -Height 1080 -Force } catch { Write-Host "Resolution: $($_.Exception.Message)" }
 Start-Sleep -Seconds 1
